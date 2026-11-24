@@ -8,7 +8,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { endpoints, type RulePrecision } from '../api/client'
+import { endpoints, type CatalogueSourceOption, type RulePrecision } from '../api/client'
 import { BatchSettingsPanel } from '../components/BatchSettingsPanel'
 import { CascadaSession, ProviderMapPanel } from '../components/CascadaSession'
 import { AlertsPanel } from '../components/AlertsPanel'
@@ -33,6 +33,7 @@ interface SettingsPayload {
   defaults: Record<string, number | string | boolean>
   preferences: Record<string, number | boolean | string>
   ua_profiles: { id: string; label: string; user_agent: string }[]
+  catalogue_sources?: CatalogueSourceOption[]
 }
 
 type GroupId =
@@ -199,16 +200,29 @@ export function SettingsTab() {
       setSaved(true)
       window.setTimeout(() => setSaved(false), 2500)
       void queryClient.invalidateQueries({ queryKey: ['settings'] })
+      // The country list is the chosen catalogue's: a changed source changes it everywhere.
+      void queryClient.invalidateQueries({ queryKey: ['catalogue-countries'] })
     },
     onError: (err: Error) => setError(err.message),
   })
 
   const edited = useMemo(() => {
     if (!settings) return []
-    return Object.keys(thresholds).filter(
-      (key) => String(thresholds[key]) !== String(settings.thresholds[key]),
-    )
-  }, [thresholds, settings])
+    // A preference counts as a change like a threshold does, so changing only the User-Agent
+    // profile or the catalogue source can be saved on its own.
+    return [
+      ...Object.keys(thresholds).filter(
+        (key) => String(thresholds[key]) !== String(settings.thresholds[key]),
+      ),
+      ...Object.keys(preferences).filter(
+        (key) => String(preferences[key]) !== String(settings.preferences[key]),
+      ),
+    ]
+  }, [thresholds, preferences, settings])
+  const catalogueSources = settings?.catalogue_sources ?? []
+  const chosenCatalogue = catalogueSources.find(
+    (option) => option.id === String(preferences.catalogue_source ?? ''),
+  )
 
   if (isLoading || !settings) {
     return (
@@ -272,6 +286,37 @@ export function SettingsTab() {
                 <p className="mt-1 break-all font-mono text-[11px] leading-snug text-ink-muted">
                   {uaProfiles.find((p) => p.id === String(preferences.ua_profile ?? ''))
                     ?.user_agent ?? ''}
+                </p>
+              </Field>
+              <Field label="Channel catalogue" htmlFor="pref-catalogue">
+                <select
+                  id="pref-catalogue"
+                  className="input"
+                  value={String(preferences.catalogue_source ?? catalogueSources[0]?.id ?? '')}
+                  onChange={(e) =>
+                    setPreferences({ ...preferences, catalogue_source: e.target.value })
+                  }
+                >
+                  {catalogueSources.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {/*
+                 * Where All channels, the CASCADA scan and automated batches read each country's
+                 * channel list. ORB needs its service key on the server; the page is told only
+                 * whether it is set.
+                 */}
+                <p className="mt-1 text-micro leading-snug text-ink-muted">
+                  Used by All channels, CASCADA scans and automated batches.
+                  {chosenCatalogue && !chosenCatalogue.configured && (
+                    <span className="text-pink-600">
+                      {' '}
+                      The ORB service key is not set on the server (RBA_ORB_SERVICE_KEY in
+                      backend/.env), so ORB requests fail until it is.
+                    </span>
+                  )}
                 </p>
               </Field>
               <Field label="Maximum concurrent jobs" htmlFor="pref-jobs">

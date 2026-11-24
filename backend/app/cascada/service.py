@@ -37,14 +37,12 @@ from app.cascada.store import ChannelWindow
 from app.config import Thresholds, get_settings, get_thresholds
 from app.net.fetcher import Fetcher
 from app.tvplus import catalogue as cat
+from app.tvplus import sources
 
 logger = logging.getLogger(__name__)
 
 # The environment the tab reads. CASCADA reports on what viewers watch, which is production.
 ENVIRONMENT = "PRD"
-
-# A country with more pages than this is not walked further; no TV Plus country is close.
-MAX_PAGES = 100
 
 REALTIME = "realtime"
 HISTORICAL = historical.SOURCE
@@ -99,37 +97,17 @@ async def channel_window(
 async def country_channels(country: str) -> list[cat.Channel]:
     """Every channel the catalogue lists for one country, across every page.
 
-    The catalogue is read through its own module, so the environment mapping, the paging and
-    the playback-URL cleanup are the ones the All channels tab already uses.
+    The catalogue is read through `app.tvplus.sources`, so the source chosen in Settings
+    (Dataplus or ORB), its paging and the playback-URL cleanup are the ones the All channels
+    tab already uses.
     """
-    settings = get_settings()
-    stamp = cat.today_stamp()
-    channels: list[cat.Channel] = []
-
-    fetcher = Fetcher(timeout_s=20.0, per_host_connections=settings.rba_per_host_connections)
+    source = await sources.active_source()
     try:
-        for page in range(1, MAX_PAGES + 1):
-            url = cat.build_url(code=country, environment=ENVIRONMENT, page=page, today=stamp)
-            result = await fetcher.fetch(url)
-            if result.error is not None:
-                raise CascadaScanError(f"The channel catalogue did not answer: {result.error}.")
-            if not result.ok:
-                raise CascadaScanError(
-                    f"The channel catalogue answered HTTP {result.status} for "
-                    f"{country.upper()} page {page}."
-                )
-            parsed = cat.parse_page(
-                result.text, page=page, page_size=cat.PAGE_SIZE, url=url, today=stamp
-            )
-            channels.extend(parsed.channels)
-            if not parsed.has_next:
-                break
+        return await sources.country_channels(country, source=source, environment=ENVIRONMENT)
     except cat.CatalogueError as exc:
         raise CascadaScanError(str(exc)) from exc
-    finally:
-        await fetcher.aclose()
-
-    return channels
+    except sources.CatalogueUnavailable as exc:
+        raise CascadaScanError(str(exc)) from exc
 
 
 @dataclass(slots=True)
@@ -267,7 +245,8 @@ async def start_scan(country: str, concurrency: int | None = None, source: str =
     """Walk one country, measuring every channel it lists, from one CASCADA source."""
     if source not in SOURCES:
         raise CascadaScanError(f"Unknown data source {source!r}; expected one of {SOURCES}.")
-    code = cat.country(country).code  # Raises CatalogueError on a country that is not served.
+    # Raises CatalogueError on a country the chosen catalogue source does not serve.
+    code = cat.served_by(country, await sources.active_source()).code
     thresholds = get_thresholds()
     auth = await resolve_auth()
     if not auth.describe().configured:

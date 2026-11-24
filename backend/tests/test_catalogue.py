@@ -44,8 +44,14 @@ CLEAN_URL = (
 # -- the mapping -------------------------------------------------------------
 
 
+# Served by ORB only; Dataplus does not list them.
+ORB_ONLY = ("AR", "CL", "CO", "PE")
+
+
 def test_every_documented_country_is_selectable() -> None:
-    assert set(cat.BY_CODE) == set(GROUP_A) | set(GROUP_B)
+    assert set(cat.BY_CODE) == set(GROUP_A) | set(GROUP_B) | set(ORB_ONLY)
+    dataplus = {c.code for c in cat.COUNTRIES if cat.DATAPLUS in c.sources}
+    assert dataplus == set(GROUP_A) | set(GROUP_B)
     assert all(c.name for c in cat.COUNTRIES), "every country carries a readable name"
 
 
@@ -316,11 +322,17 @@ def test_the_page_reports_the_url_and_date_it_was_fetched_with() -> None:
 
 
 @pytest.fixture()
-def client() -> Any:
+def client(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The endpoint with the Dataplus catalogue selected; ORB has its own tests."""
     from fastapi.testclient import TestClient
 
     from app.main import create_app
+    from app.tvplus import sources
 
+    async def dataplus() -> str:
+        return cat.DATAPLUS
+
+    monkeypatch.setattr(sources, "active_source", dataplus)
     with TestClient(create_app()) as test_client:
         yield test_client
 
@@ -328,7 +340,8 @@ def client() -> Any:
 def test_the_countries_endpoint_feeds_the_dropdown_without_a_second_copy(client: Any) -> None:
     """The tab holds no copy of the mapping; it asks for it."""
     body = client.get("/api/catalogue/countries").json()
-    assert {c["code"] for c in body["countries"]} == set(cat.BY_CODE)
+    assert {c["code"] for c in body["countries"]} == set(GROUP_A) | set(GROUP_B)
+    assert body["source"] == cat.DATAPLUS
     assert body["environments"] == ["PRD", "STG"]
     assert body["page_size"] == 100
 
@@ -339,12 +352,17 @@ def test_an_unsupported_country_is_refused_before_any_request_goes_out(client: A
     assert "not a supported country" in response.json()["detail"]
 
 
+def test_a_country_only_orb_serves_is_refused_while_dataplus_is_chosen(client: Any) -> None:
+    response = client.get("/api/catalogue/channels", params={"country": "CO", "env": "PRD"})
+    assert response.status_code == 400
+    assert "not served by the Dataplus catalogue" in response.json()["detail"]
+
+
 def test_an_origin_that_does_not_answer_is_reported_as_a_gateway_failure(
     client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The operator is told the catalogue failed, not handed a traceback."""
-    from app.api import catalogue as api
-    from app.net.fetcher import FetchResult, Timings
+    from app.net.fetcher import Fetcher, FetchResult, Timings
 
     async def refuse(self: Any, url: str, **kwargs: Any) -> FetchResult:
         return FetchResult(
@@ -358,7 +376,7 @@ def test_an_origin_that_does_not_answer_is_reported_as_a_gateway_failure(
             transport_error=True,
         )
 
-    monkeypatch.setattr(api.Fetcher, "fetch", refuse)
+    monkeypatch.setattr(Fetcher, "fetch", refuse)
     response = client.get("/api/catalogue/channels", params={"country": "US", "env": "PRD"})
     assert response.status_code == 502
     assert "did not answer" in response.json()["detail"]
@@ -368,8 +386,7 @@ def test_an_origin_that_does_not_answer_is_reported_as_a_gateway_failure(
 def test_a_page_is_served_with_clean_urls_and_the_date_it_used(
     client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.api import catalogue as api
-    from app.net.fetcher import FetchResult, Timings
+    from app.net.fetcher import Fetcher, FetchResult, Timings
 
     seen: dict[str, str] = {}
 
@@ -385,7 +402,7 @@ def test_a_page_is_served_with_clean_urls_and_the_date_it_used(
             timings=Timings(),
         )
 
-    monkeypatch.setattr(api.Fetcher, "fetch", serve)
+    monkeypatch.setattr(Fetcher, "fetch", serve)
     body = client.get(
         "/api/catalogue/channels",
         params={"country": "in", "env": "stg", "page": 2, "today": "20260915"},

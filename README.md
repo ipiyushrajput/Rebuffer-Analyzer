@@ -398,9 +398,21 @@ Interactive documentation is served at `/api/docs`.
 
 ### All channels
 
-The TV Plus channel list for one country and environment, fetched by the backend rather than
-the browser: the catalogue sends no CORS headers, and the country-to-`dbconnect` mapping
-belongs on the server. `today` is the date the operator pressed Search, and every later page
+The TV Plus channel list for one country, fetched by the backend rather than the browser
+from one of two catalogues, chosen in **Settings → Fetch profile → Channel catalogue**. The
+choice also applies to CASCADA scans and automated batches.
+
+| | ORB (default) | Dataplus |
+|---|---|---|
+| Calls | A fresh `atoken` from `sas-token.samsungqbe.com`, then the country's providers list from `osb-ussvc-v2` (US region) or `osb-eusvc-v2` (EU region) `.samsungqbe.com` | One request per page to `tvp-prd-us.samsungdataplus.net` |
+| Environment | None: one catalogue | PRD or STG (`dbconnect`) |
+| Paging | The whole country in one reply, paged by StreamLens in 100s | 100 per page from the origin |
+| Fields used | `service_id`, `name`, `default_url` (number from `tune_info`) | `SVC_ID`, `SVC_NAME`, `CNTN_URI`, `CHN_NUM` |
+| Needs | `RBA_ORB_SERVICE_KEY` in `backend/.env` | Network route to Dataplus (allowlisted IPs) |
+
+ORB's service key is a credential and lives only in `backend/.env`. The token is never
+logged, never put in a URL and never sent to the page. Both sources are read on the server:
+the catalogues send no CORS headers, and the country mapping belongs there. `today` is the date the operator pressed Search, and every later page
 repeats it so paging stays inside one search. Playback URLs arrive with the
 `|COMPONENT=HLS` routing marker removed, in both its raw and percent-encoded spellings.
 
@@ -415,8 +427,9 @@ seeing, not a row to drop. Column positions are read from the response's own `me
 block rather than from the order the fields arrive in.
 
 Countries are grouped by the data set they read: **Group A** (AU, BR, CA, IN, KR, MX, NZ,
-TH, US, PH, SG) and **Group B** (AT, BE, DE, DK, FI, FR, IE, IT, LU, NL, NO, PT, ES, SE, CH,
-GB, EG, SA, AE). Adding a country or moving an environment is one edit in
+TH, US, PH, SG), ORB's US region, and **Group B** (AT, BE, DE, DK, FI, FR, IE, IT, LU, NL,
+NO, PT, ES, SE, CH, GB, EG, SA, AE), ORB's EU region. ORB also serves CO, CL, PE and AR,
+which Dataplus does not list. Adding a country or moving an environment is one edit in
 `backend/app/tvplus/catalogue.py`.
 
 ### CASCADA Data

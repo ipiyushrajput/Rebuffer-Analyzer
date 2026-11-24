@@ -459,6 +459,15 @@ frontend/src/
   headers, and the country/environment to `dbconnect` mapping belongs in one place,
   `app/tvplus/catalogue.py`. The tab reads the country list from `/api/catalogue/countries`
   rather than holding a second copy.
+- **There are two catalogues, and `app/tvplus/sources.py` is the only switch.** `orb`
+  (default) or `dataplus`, chosen by the `catalogue_source` preference (read from the
+  settings table on every call, so every instance agrees), else `RBA_CATALOGUE_SOURCE`.
+  All channels, the CASCADA scan and the batch read through it. Each `Country` names the
+  sources that serve it, and `cat.served_by()` refuses the rest. ORB (`app/tvplus/orb.py`)
+  takes a fresh `atoken` from the token service on every read, then one providers call per
+  country (US or EU host by group). The reply is paged locally and cached for five minutes,
+  so later pages reuse one read. `RBA_ORB_SERVICE_KEY` lives in `backend/.env` only; neither
+  it nor the token is logged, put in a URL the page sees, or repeated in an error.
 - Stopping a realtime session ends it: the player element is stopped and emptied, the store
   is reset, and the run is filed under Analysed channels. The Realtime tab returns to the
   state it was in before the analysis so the next one starts clean.

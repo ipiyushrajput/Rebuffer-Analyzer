@@ -175,6 +175,29 @@ export interface CatalogueCountry {
   code: string
   name: string
   group: string
+  /** The catalogue sources that serve it: 'orb', 'dataplus'. */
+  sources: string[]
+}
+
+/** Which catalogue the backend reads, chosen in Settings. */
+export type CatalogueSource = 'orb' | 'dataplus'
+
+/** The countries the chosen catalogue serves. ORB has no environments to choose from. */
+export interface CatalogueCountries {
+  source: CatalogueSource
+  source_label: string
+  countries: CatalogueCountry[]
+  environments: string[]
+  page_size: number
+}
+
+/** One selectable catalogue in Settings, and whether the server holds what it needs. */
+export interface CatalogueSourceOption {
+  id: CatalogueSource
+  label: string
+  /** False for ORB when the service key is not set on the server. */
+  configured: boolean
+  countries: string[]
 }
 
 /** One channel as the catalogue lists it. `playback_url` already has the routing marker off. */
@@ -201,7 +224,10 @@ export interface CataloguePage {
   url: string
   today: string
   country: CatalogueCountry
+  /** PRD or STG for Dataplus; empty for ORB. */
   environment: string
+  source: CatalogueSource
+  source_label: string
 }
 
 // --- CASCADA: the field rebuffering metric -----------------------------------
@@ -510,9 +536,7 @@ export const endpoints = {
     ),
 
   catalogueCountries: () =>
-    api.get<{ countries: CatalogueCountry[]; environments: string[]; page_size: number }>(
-      '/catalogue/countries',
-    ),
+    api.get<CatalogueCountries>('/catalogue/countries'),
   catalogueChannels: (params: { country: string; env: string; page: number; today?: string }) =>
     api.get<CataloguePage>(
       `/catalogue/channels?country=${encodeURIComponent(params.country)}` +

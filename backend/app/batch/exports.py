@@ -208,6 +208,7 @@ def _about(batch: dict[str, Any]) -> list[list[str]]:
         ["field", "value"],
         ["report", "Samsung TV Plus - automated batch"],
         ["data_source", source],
+        ["channel_catalogue", (batch.get("settings") or {}).get("catalogue_source", "")],
         ["selected_by", selected_by],
         ["spike_correlation", _spike_note(batch)],
         ["country", batch.get("country", "")],

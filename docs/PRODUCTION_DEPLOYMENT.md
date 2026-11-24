@@ -281,6 +281,10 @@ RBA_PINNED_RETENTION_DAYS=180
 # Encrypts the CASCADA session and the alert webhook in the database
 RBA_SECRETS_KEY=<python -m app.cli secret-key>
 
+# Channel catalogue: ORB (default) needs its service key; Dataplus needs an allowlisted IP.
+RBA_CATALOGUE_SOURCE=orb
+RBA_ORB_SERVICE_KEY=<from the ORB / SAS token owners, via a secure channel>
+
 # DRM (locations, never key material)
 DRM_LICENSE_URL=
 CPIX_ENDPOINT=

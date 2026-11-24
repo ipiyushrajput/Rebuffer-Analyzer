@@ -116,7 +116,9 @@ export function AllChannelsTab({ onAnalyse }: Props) {
     <>
       <PageHeader
         title="All TVplus Channels"
-        subtitle="Fetched from Dataplus"
+        subtitle={
+          countries.data ? `Fetched from ${countries.data.source_label}` : 'Channel catalogue'
+        }
         status={
           page ? (
             <span className="font-mono text-micro text-ink-muted">
@@ -149,17 +151,20 @@ export function AllChannelsTab({ onAnalyse }: Props) {
               </select>
             </div>
 
-            <div>
-              <span className="field-label">Environment</span>
-              <SegmentedControl
-                value={selection.env}
-                onChange={(env) => select({ env })}
-                options={(countries.data?.environments ?? ['PRD', 'STG']).map((env) => ({
-                  value: env,
-                  label: env,
-                }))}
-              />
-            </div>
+            {/* ORB serves one catalogue; only Dataplus has an environment to choose. */}
+            {(countries.data?.environments.length ?? 0) > 0 && (
+              <div>
+                <span className="field-label">Environment</span>
+                <SegmentedControl
+                  value={selection.env}
+                  onChange={(env) => select({ env })}
+                  options={(countries.data?.environments ?? []).map((env) => ({
+                    value: env,
+                    label: env,
+                  }))}
+                />
+              </div>
+            )}
 
             <button
               type="button"

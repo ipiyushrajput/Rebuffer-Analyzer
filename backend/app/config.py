@@ -376,6 +376,25 @@ class Settings(BaseSettings):
     cascada_row_limit_margin: int = 600
     cascada_timeout_s: float = 60.0
 
+    # The channel catalogue. `dataplus` or `orb`; the value stored in Settings → Catalogue
+    # outranks this one (`app/tvplus/sources.py`). ORB is read with a short-lived atoken that
+    # the token service issues against a service key: the key is a credential and belongs in
+    # `backend/.env` only, never in git. The device values are the fixed ones the providers
+    # endpoint expects from a server-side caller, not secrets.
+    rba_catalogue_source: str = "orb"
+    rba_orb_token_url: str = "https://sas-token.samsungqbe.com/sas/dummy/atoken"
+    rba_orb_service_id: str = "sms"
+    rba_orb_service_key: str = ""
+    rba_orb_token_expiry_minutes: int = 30
+    rba_orb_us_url: str = "https://osb-ussvc-v2.samsungqbe.com/ontv/connected/channel/v2/providers"
+    rba_orb_eu_url: str = "https://osb-eusvc-v2.samsungqbe.com/ontv/connected/channel/v2/providers"
+    rba_orb_model: str = "18_KANTM2"
+    rba_orb_caller: str = "slive-provider-daemon"
+    rba_orb_duid: str = "1234"
+    rba_orb_guid: str = "GK123456"
+    rba_orb_smarttvclient: str = "abc"
+    rba_orb_timeout_s: float = 30.0
+
     # DRM. The CPIX credentials are a filesystem path or an HTTPS URL, never key material:
     # `.env.example` carries the names with empty values, and an operator sets them either
     # there or in Settings → DRM, which stores them in the settings table. Nothing about DRM
