@@ -58,6 +58,14 @@ def providers(*entries: dict[str, Any]) -> bytes:
     return json.dumps({"rsp": {"connected": list(entries)}}).encode()
 
 
+EXPIRED = "2026-11-30T13:10:40.6222527Z"
+
+
+def token_reply(token: str) -> bytes:
+    """The token service's reply, in the shape it answers."""
+    return json.dumps({"rsp": "ok", "atoken": {"value": token, "expired": EXPIRED}}).encode()
+
+
 @pytest.fixture()
 def orb_origin(origin: FixtureServer, monkeypatch: pytest.MonkeyPatch) -> Iterator[FixtureServer]:
     """ORB's three endpoints on the fixture origin, with a service key configured."""
@@ -68,7 +76,7 @@ def orb_origin(origin: FixtureServer, monkeypatch: pytest.MonkeyPatch) -> Iterat
     monkeypatch.setattr(settings, "rba_orb_service_key", SERVICE_KEY)
     origin.add(
         "sas/dummy/atoken",
-        Route(body=json.dumps({"atoken": TOKEN}).encode(), content_type="application/json"),
+        Route(body=token_reply(TOKEN), content_type="application/json"),
     )
     origin.add(
         "us/providers",
@@ -223,7 +231,10 @@ def test_a_reply_without_rsp_connected_names_what_it_carried() -> None:
 @pytest.mark.parametrize(
     "reply",
     [
+        {"rsp": "ok", "atoken": {"value": TOKEN, "expired": EXPIRED}},
+        {"rsp": "OK", "atoken": {"expired": EXPIRED, "value": TOKEN}},
         {"atoken": TOKEN},
+        {"data": {"atoken": {"value": TOKEN}}},
         {"rsp": {"stat": "ok", "aToken": TOKEN}},
         {"data": [{"access_token": TOKEN}]},
         {"result": TOKEN, "status": "ok"},
@@ -240,6 +251,24 @@ def test_a_reply_without_a_token_says_so_without_echoing_its_values() -> None:
         )
     assert "without a token" in str(raised.value)
     assert "recognised" not in str(raised.value)
+
+
+def test_a_failed_rsp_is_named() -> None:
+    with pytest.raises(orb.OrbError, match="rsp='fail'"):
+        orb.parse_token(json.dumps({"rsp": "fail", "atoken": {"value": TOKEN}}))
+
+
+@pytest.mark.parametrize("atoken", [{"expired": EXPIRED}, {"value": "", "expired": EXPIRED}])
+def test_an_atoken_without_a_value_names_its_keys_and_no_values(atoken: dict[str, str]) -> None:
+    with pytest.raises(orb.OrbError) as raised:
+        orb.parse_token(json.dumps({"rsp": "ok", "atoken": atoken}))
+    assert "without a value" in str(raised.value)
+    assert "expired" in str(raised.value)
+    assert EXPIRED not in str(raised.value)
+
+
+def test_a_timestamp_is_never_taken_for_the_token() -> None:
+    assert orb.parse_token(json.dumps({"result": TOKEN, "expires": EXPIRED})) == TOKEN
 
 
 # -- the Settings switch and the readers ----------------------------------------

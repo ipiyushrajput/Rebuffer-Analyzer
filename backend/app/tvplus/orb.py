@@ -3,7 +3,9 @@
 ORB serves a country's whole channel list in one response — no environments, no pages — from
 one of two regional hosts. Reading it is two calls, made in this order every time:
 
-1. the token service issues a short-lived `atoken` against this deployment's service key;
+1. the token service issues a short-lived `atoken` against this deployment's service key. It
+   answers `{"rsp": "ok", "atoken": {"value": "<token>", "expired": "<ISO-8601 time>"}}`; the
+   token is `atoken.value`;
 2. the providers endpoint answers the country's channels for a request carrying that token
    and the fixed device headers a server-side caller sends.
 
@@ -21,6 +23,7 @@ they do for every other call the analyzer makes.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import urlencode
 
@@ -36,6 +39,10 @@ TOKEN_KEYS = ("atoken", "token", "access_token", "accesstoken")
 # A bare string this long without whitespace, alone in a reply that names no token field, is
 # taken as the token.
 MIN_TOKEN_LENGTH = 20
+# Inside an `atoken` object, the field that holds the token itself.
+VALUE_KEYS = ("value", "token")
+# A date is never a token: `atoken.expired` is one, and a long string without spaces too.
+_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 
 
 class OrbError(cat.CatalogueError):
@@ -87,12 +94,26 @@ def _scrubbed(text: str) -> str:
     return excerpt.replace(key, "<service key>") if key else excerpt
 
 
+def _token_value(value: Any) -> str | None:
+    """A token field's token: the string itself, or the `value` of an object such as
+    `{"value": "<token>", "expired": "..."}`."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if str(key).lower() in VALUE_KEYS and isinstance(inner, str) and inner.strip():
+                return inner.strip()
+    return None
+
+
 def _find_token(payload: Any) -> str | None:
     """The token, from a field named like one at any depth."""
     if isinstance(payload, dict):
         for key, value in payload.items():
-            if str(key).lower() in TOKEN_KEYS and isinstance(value, str) and value.strip():
-                return value.strip()
+            if str(key).lower() in TOKEN_KEYS:
+                found = _token_value(value)
+                if found:
+                    return found
         for value in payload.values():
             found = _find_token(value)
             if found:
@@ -123,13 +144,28 @@ def parse_token(body: str) -> str:
         raise OrbError(
             f"The ORB token service answered {len(body)} byte(s) that are not JSON."
         ) from exc
+    if isinstance(payload, dict):
+        status = payload.get("rsp")
+        if isinstance(status, str) and status.strip().lower() != "ok":
+            raise OrbError(f"The ORB token service answered rsp={status.strip()[:40]!r}.")
+        issued = payload.get("atoken")
+        if isinstance(issued, dict):
+            token = _token_value(issued)
+            if not token:
+                raise OrbError(
+                    "The ORB token service answered an atoken without a value "
+                    f"(atoken keys: {sorted(str(k) for k in issued)})."
+                )
+            return token
     token = _find_token(payload)
     if token is None:
         # A token has no whitespace; a long sentence is an error message, never a token.
         long_strings = [
             s.strip()
             for s in _strings(payload)
-            if len(s.strip()) >= MIN_TOKEN_LENGTH and not any(c.isspace() for c in s.strip())
+            if len(s.strip()) >= MIN_TOKEN_LENGTH
+            and not any(c.isspace() for c in s.strip())
+            and not _TIMESTAMP.match(s.strip())
         ]
         if len(long_strings) == 1:
             token = long_strings[0]
