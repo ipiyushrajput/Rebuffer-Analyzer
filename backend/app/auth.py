@@ -19,6 +19,10 @@ SMS is asked as rarely as the login allows:
 - a refusal is kept for a minute, so a stale cookie cannot hammer SMS;
 - an SMS that cannot answer is never remembered, and never lets anyone in.
 
+An SMS logout does not revoke the token, so StreamLens trusts it until `exp` exactly as SMS
+does. The cookie carries no `SameSite`, so a browser sends it with a form another site posts
+here: a request that changes something must come from this deployment's own origin.
+
 The token is a credential: it is never logged, never put in a URL or a message, and the cache
 holds only its SHA-256.
 """
@@ -34,6 +38,7 @@ import time
 from dataclasses import dataclass
 from http.cookies import CookieError, SimpleCookie
 from typing import Any
+from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -235,6 +240,37 @@ def _same_site(origin: str | None) -> bool:
     return origin.rstrip("/") in allowed
 
 
+# Methods that only read. Anything else changes something and must come from our own pages.
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def _request_origin(headers: dict[bytes, str]) -> str | None:
+    """Where a browser request came from: `Origin`, else the scheme and host of `Referer`."""
+    origin = headers.get(b"origin")
+    if origin and origin != "null":
+        return origin
+    if origin == "null":
+        return "null"  # a sandboxed or opaque origin is never one of ours
+    referer = headers.get(b"referer")
+    if not referer:
+        return None
+    parts = urlsplit(referer)
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else "null"
+
+
+def cross_site(method: str, headers: dict[bytes, str]) -> bool:
+    """Whether a request that changes something came from another site.
+
+    SMS sets `cnamet` without `SameSite`, so a browser attaches it to a form another site
+    submits here. A request naming neither `Origin` nor `Referer` is not a browser's and is
+    left to the cookie check.
+    """
+    if method.upper() in SAFE_METHODS:
+        return False
+    origin = _request_origin(headers)
+    return origin is not None and not _same_site(origin)
+
+
 def _exempt(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in EXEMPT_PATHS)
 
@@ -257,6 +293,13 @@ class AuthMiddleware:
         if scope["type"] == "websocket" and not _same_site(headers.get(b"origin")):
             # A page on another site cannot open a WebSocket here with the visitor's cookie.
             await send({"type": "websocket.close", "code": 1008})
+            return
+        if scope["type"] == "http" and cross_site(str(scope.get("method", "GET")), headers):
+            await JSONResponse(
+                {"detail": "Refused: the request did not come from a StreamLens page."},
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )(scope, receive, send)
             return
         verdict = await verify(cookie_token(headers.get(b"cookie")))
         if verdict.allowed:

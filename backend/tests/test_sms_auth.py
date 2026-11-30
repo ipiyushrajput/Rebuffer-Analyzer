@@ -336,3 +336,52 @@ def test_local_needs_no_login(origin: FixtureServer) -> None:
         assert client.get("/api/settings").status_code == 200
         assert client.get("/api/auth/verify").headers[auth.USER_HEADER] == "local"
     assert _calls(origin) == []
+
+
+# -- a request that changes something comes from our own pages --------------------
+
+OURS = "https://dev-sridce.samsungcloud.tv"
+THEIRS = "https://evil.example.test"
+
+
+def _post(api: TestClient, **headers: str) -> int:
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    return api.post("/api/settings", content=b"{}", headers=headers).status_code
+
+
+def test_a_post_from_another_site_is_refused_without_asking_sms(
+    api: TestClient, sms: FixtureServer
+) -> None:
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    response = api.post("/api/settings", content=b"{}", headers={"Origin": THEIRS})
+    assert response.status_code == 403
+    assert "StreamLens page" in response.json()["detail"]
+    assert _calls(sms) == []
+
+
+def test_a_post_from_our_own_page_goes_through(api: TestClient) -> None:
+    assert _post(api, Origin=OURS) not in (401, 403)
+
+
+def test_the_referer_decides_when_there_is_no_origin(api: TestClient) -> None:
+    assert _post(api, Referer=f"{THEIRS}/form.html") == 403
+    assert _post(api, Referer=f"{OURS}/streamlens/") not in (401, 403)
+
+
+def test_an_opaque_origin_is_refused(api: TestClient) -> None:
+    assert _post(api, Origin="null") == 403
+
+
+def test_a_caller_that_is_not_a_browser_needs_only_the_cookie(api: TestClient) -> None:
+    assert _post(api) not in (401, 403)
+
+
+def test_a_cross_site_read_is_left_to_cors(api: TestClient) -> None:
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    assert api.get("/api/settings", headers={"Origin": THEIRS}).status_code == 200
+
+
+def test_local_does_not_check_where_a_post_came_from(origin: FixtureServer) -> None:
+    with TestClient(create_app()) as client:
+        status = client.post("/api/settings", content=b"{}", headers={"Origin": THEIRS})
+        assert status.status_code not in (401, 403)

@@ -179,7 +179,11 @@ frontend/src/
   user's clicks never reach SMS; a token whose `exp` has passed is refused without a call, a
   refusal is remembered for a minute, and an SMS that cannot answer is never remembered and
   never lets anyone in (it fails closed). The cache holds the token's SHA-256, never the token,
-  and the token is never logged. `auth_request` accepts only 2xx/401/403, so the endpoint spells
+  and the token is never logged. An SMS logout does not revoke a token, so trusting it until
+  `exp` is what SMS itself does. `cnamet` has no `SameSite` and no `HttpOnly`, so any API call
+  other than GET/HEAD/OPTIONS whose `Origin` (else `Referer`) is not this deployment's is
+  refused with 403 before SMS is asked (`auth.cross_site`); a caller sending neither header is
+  left to the cookie check. `auth_request` accepts only 2xx/401/403, so the endpoint spells
   "SMS cannot answer" as 403 and the template turns it into 503; 401 redirects a page to the SMS
   sign-in page (`X-Login-URL`) and answers an API call with 401 JSON naming it, which
   `src/api/client.ts` follows. `AuthMiddleware` applies the same check to `/api` and `/ws`

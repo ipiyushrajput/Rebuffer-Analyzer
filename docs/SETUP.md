@@ -312,7 +312,12 @@ valid login and 403 otherwise.
 
 - **SMS is asked once per login**, and the answer is trusted until the token's own expiry
   (about four hours). Clicks, API calls and WebSockets after that are answered from memory.
-  `RBA_SMS_AUTH_MAX_CACHE_S` re-asks sooner, if an SMS logout must take effect within minutes.
+  An SMS logout does not revoke the token, so StreamLens accepts it until it expires, exactly
+  as SMS does. `RBA_SMS_AUTH_MAX_CACHE_S` is an optional cap on that trust; it stays 0.
+- **A request that changes something must come from a StreamLens page.** `cnamet` carries no
+  `SameSite`, so a browser attaches it to a form another site posts here. Any API call other
+  than GET/HEAD/OPTIONS whose `Origin` (or `Referer`) is another site is refused with 403 and
+  never reaches SMS. A caller that sends neither header (curl, a script) needs only the cookie.
 - **Without a valid login** a page is redirected to the SMS sign-in page; an API call gets 401
   naming it, and the page follows. After signing in, open StreamLens from SMS again.
 - **If SMS cannot be reached**, nobody is let in (503) and nobody is sent in a circle. Check

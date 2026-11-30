@@ -233,7 +233,9 @@ Outside `local`, StreamLens has no login of its own: it opens from SMS, and ever
 `/streamlens/` — the page, its assets, the API and the WebSockets — needs the SMS login cookie
 (`cnamet`). nginx asks the backend (`auth_request`), the backend asks SMS
 (`POST /sms/v1/auth/isAuthenticated`) once per login and trusts the answer until the token
-expires, and a visitor without a valid login is sent to the SMS sign-in page. Only
+expires (an SMS logout does not revoke it), and a visitor without a valid login is sent to
+the SMS sign-in page. A request that changes something from another site's page is refused,
+since the cookie carries no `SameSite`. Only
 `/streamlens/healthz` is open, for the load balancer. See
 [`docs/SETUP.md`](docs/SETUP.md#sms-login).
 
