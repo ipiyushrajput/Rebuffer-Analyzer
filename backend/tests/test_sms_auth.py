@@ -1,0 +1,338 @@
+"""The SMS login: who is let in, how rarely SMS is asked, and what a refused visitor is told.
+
+The fixture origin plays SMS's `POST /sms/v1/auth/isAuthenticated`. Every token here is made
+up in this file; no real SMS token, cookie or user belongs in a test.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import time
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from app import auth
+from app.config import ENVIRONMENTS, Settings, get_settings
+from app.main import create_app
+from tests.fixtures.server import FixtureServer, Route
+
+VERIFY = "sms/v1/auth/isAuthenticated"
+PASS = json.dumps(
+    {"UserData": {"userId": "test-user-id", "knoxId": "test.knox"}, "Status": "Pass"}
+).encode()
+
+
+def fake_jwt(exp: float | None = None, **claims: Any) -> str:
+    """An unsigned token shaped like SMS's, with only the claims a test gives it."""
+
+    def part(data: dict[str, Any]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+    payload = dict(claims)
+    if exp is not None:
+        payload["exp"] = int(exp)
+    return f"{part({'alg': 'none', 'typ': 'JWT'})}.{part(payload)}.not-a-signature"
+
+
+@pytest.fixture()
+def sms(origin: FixtureServer, monkeypatch: pytest.MonkeyPatch) -> Iterator[FixtureServer]:
+    """RBA_ENV=dev, with SMS played by the fixture origin."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "rba_env", "dev")
+    monkeypatch.setattr(settings, "rba_sms_base_url", origin.base_url)
+    monkeypatch.setattr(settings, "rba_sms_timeout_s", 2.0)
+    origin.add(VERIFY, Route(body=PASS, content_type="application/json"))
+    auth.clear_cache()
+    yield origin
+    auth.clear_cache()
+
+
+def _calls(origin: FixtureServer) -> list[dict[str, Any]]:
+    return [e for e in origin.request_log if e["path"] == "/" + VERIFY]
+
+
+def _verify(token: str | None) -> auth.Verdict:
+    return asyncio.run(auth.verify(token))
+
+
+# -- the environment table -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("env", "origin", "login"),
+    [
+        ("local", "http://127.0.0.1:5173", False),
+        ("dev", "https://dev-sridce.samsungcloud.tv", True),
+        ("stg", "https://stg-sridce.samsungcloud.tv", True),
+        ("prd", "https://sridtvplus-sms.samsungcloud.tv", True),
+    ],
+)
+def test_each_environment_names_its_origin_and_whether_sms_logs_in(
+    env: str, origin: str, login: bool
+) -> None:
+    settings = Settings(rba_env=env, rba_sms_base_url="", rba_public_origin="", rba_cors_origins="")
+    assert settings.environment is ENVIRONMENTS[env]
+    assert settings.login_required is login
+    assert settings.sms_origin == origin
+    assert settings.login_url == origin + "/"
+    assert origin in settings.cors_origins
+
+
+def test_an_override_in_env_outranks_the_table() -> None:
+    settings = Settings(
+        rba_env="dev",
+        rba_sms_base_url="https://sms.example.test/",
+        rba_cors_origins="https://a.example.test, https://b.example.test",
+    )
+    assert settings.login_url == "https://sms.example.test/"
+    assert settings.cors_origins == ["https://a.example.test", "https://b.example.test"]
+
+
+def test_an_unknown_environment_is_refused() -> None:
+    with pytest.raises(ValueError, match="RBA_ENV"):
+        _ = Settings(rba_env="qa").environment
+
+
+def test_no_deployment_address_is_a_default() -> None:
+    assert Settings(rba_env="local", rba_host="127.0.0.1").rba_host == "127.0.0.1"
+    assert Settings.model_fields["rba_host"].default == "127.0.0.1"
+    assert Settings.model_fields["rba_env"].default == "local"
+
+
+# -- the verdict ---------------------------------------------------------------
+
+
+def test_local_lets_everyone_in_without_asking_sms(origin: FixtureServer) -> None:
+    assert not get_settings().login_required
+    verdict = _verify(None)
+    assert verdict.allowed and verdict.user == "local"
+    assert _calls(origin) == []
+
+
+def test_a_valid_login_is_let_in_and_named(sms: FixtureServer) -> None:
+    token = fake_jwt(time.time() + 3600)
+    verdict = _verify(token)
+    assert verdict.allowed
+    assert verdict.user == "test.knox"
+    (call,) = _calls(sms)
+    assert call["method"] == "POST"
+    assert call["headers"]["Cookie"] == f"cnamet={token}"
+    assert call["body"] == b""
+
+
+def test_sms_refusing_the_login_refuses_the_visitor(sms: FixtureServer) -> None:
+    sms.add(VERIFY, Route(body=b'{"Status":"Fail"}', status=403, content_type="application/json"))
+    verdict = _verify(fake_jwt(time.time() + 3600))
+    assert verdict.status == auth.REFUSED
+
+
+def test_a_200_that_does_not_say_pass_is_a_refusal(sms: FixtureServer) -> None:
+    sms.add(VERIFY, Route(body=b'{"Status":"Fail"}', content_type="application/json"))
+    assert _verify(fake_jwt(time.time() + 3600)).status == auth.REFUSED
+
+
+def test_a_redirect_to_the_sms_login_page_is_a_refusal(sms: FixtureServer) -> None:
+    sms.add(VERIFY, Route(body=b"", redirect_to="/login"))
+    assert _verify(fake_jwt(time.time() + 3600)).status == auth.REFUSED
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        Route(body=b"upstream broke", status=500, content_type="text/plain"),
+        Route(body=b"<html>gateway</html>", status=502, content_type="text/html"),
+    ],
+)
+def test_sms_that_cannot_answer_lets_nobody_in(sms: FixtureServer, route: Route) -> None:
+    sms.add(VERIFY, route)
+    token = fake_jwt(time.time() + 3600)
+    assert _verify(token).status == auth.UNVERIFIABLE
+    # Never remembered: the next request asks again.
+    sms.add(VERIFY, Route(body=PASS, content_type="application/json"))
+    assert _verify(token).allowed
+    assert len(_calls(sms)) == 2
+
+
+def test_sms_unreachable_lets_nobody_in(sms: FixtureServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "rba_sms_base_url", "http://127.0.0.1:9")
+    assert _verify(fake_jwt(time.time() + 3600)).status == auth.UNVERIFIABLE
+
+
+def test_no_cookie_is_refused_without_asking_sms(sms: FixtureServer) -> None:
+    assert _verify(None).status == auth.REFUSED
+    assert _verify("").status == auth.REFUSED
+    assert _calls(sms) == []
+
+
+def test_an_expired_token_is_refused_without_asking_sms(sms: FixtureServer) -> None:
+    verdict = _verify(fake_jwt(time.time() - 5))
+    assert verdict.status == auth.REFUSED
+    assert "expired" in verdict.reason
+    assert _calls(sms) == []
+
+
+# -- asking SMS rarely ---------------------------------------------------------
+
+
+def test_sms_is_asked_once_per_login(sms: FixtureServer) -> None:
+    token = fake_jwt(time.time() + 4 * 3600)
+    for _ in range(20):
+        assert _verify(token).allowed
+    assert len(_calls(sms)) == 1
+
+
+def test_a_login_is_trusted_until_its_own_expiry(sms: FixtureServer) -> None:
+    exp = time.time() + 4 * 3600
+    _verify(fake_jwt(exp))
+    (verdict, until) = next(iter(auth._cache.values()))
+    assert verdict.allowed
+    assert abs(until - exp) < 2
+
+
+def test_max_cache_re_asks_sms_sooner(sms: FixtureServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "rba_sms_auth_max_cache_s", 300)
+    _verify(fake_jwt(time.time() + 4 * 3600))
+    (_, until) = next(iter(auth._cache.values()))
+    assert until - time.time() <= 301
+
+
+def test_a_token_without_expiry_is_trusted_for_the_fallback(sms: FixtureServer) -> None:
+    _verify("opaque-test-token-without-claims")
+    (_, until) = next(iter(auth._cache.values()))
+    assert abs(until - time.time() - get_settings().rba_sms_auth_fallback_s) < 2
+
+
+def test_a_refusal_is_remembered_briefly(sms: FixtureServer) -> None:
+    sms.add(VERIFY, Route(body=b"{}", status=403, content_type="application/json"))
+    token = fake_jwt(time.time() + 3600)
+    for _ in range(5):
+        assert _verify(token).status == auth.REFUSED
+    assert len(_calls(sms)) == 1
+    (_, until) = next(iter(auth._cache.values()))
+    assert until - time.time() <= get_settings().rba_sms_auth_refused_cache_s + 1
+
+
+def test_requests_arriving_together_share_one_call(sms: FixtureServer) -> None:
+    sms.add(VERIFY, Route(body=PASS, content_type="application/json", delay_s=0.3))
+    token = fake_jwt(time.time() + 3600)
+
+    async def together() -> list[auth.Verdict]:
+        return list(await asyncio.gather(*(auth.verify(token) for _ in range(10))))
+
+    assert all(v.allowed for v in asyncio.run(together()))
+    assert len(_calls(sms)) == 1
+
+
+def test_the_cache_never_holds_the_token(sms: FixtureServer) -> None:
+    token = fake_jwt(time.time() + 3600, sub="test-subject")
+    _verify(token)
+    assert token not in repr(auth._cache)
+    assert all(len(key) == 64 for key in auth._cache)
+
+
+def test_the_token_is_never_logged(sms: FixtureServer, caplog: pytest.LogCaptureFixture) -> None:
+    sms.add(VERIFY, Route(body=b"x", status=500, content_type="text/plain"))
+    token = fake_jwt(time.time() + 3600)
+    with caplog.at_level("DEBUG"):
+        _verify(token)
+    assert token not in caplog.text
+
+
+# -- the cookie ----------------------------------------------------------------
+
+
+def test_the_token_is_read_from_its_cookie_only() -> None:
+    assert auth.cookie_token("a=1; cnamet=tok-123; b=2") == "tok-123"
+    assert auth.cookie_token("a=1; b=2") is None
+    assert auth.cookie_token(None) is None
+    assert auth.cookie_token("cnamet=") is None
+
+
+# -- through the application ---------------------------------------------------
+
+
+@pytest.fixture()
+def api(sms: FixtureServer) -> Iterator[TestClient]:
+    with TestClient(create_app(), base_url="https://dev-sridce.samsungcloud.tv") as client:
+        yield client
+
+
+def test_verify_lets_a_valid_login_through_and_names_the_user(api: TestClient) -> None:
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    response = api.get("/api/auth/verify")
+    assert response.status_code == 200
+    assert response.headers[auth.USER_HEADER] == "test.knox"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_verify_names_the_sign_in_page_when_refused(api: TestClient, sms: FixtureServer) -> None:
+    response = api.get("/api/auth/verify")
+    assert response.status_code == 401
+    login = get_settings().login_url
+    assert response.headers[auth.LOGIN_HEADER] == login
+    assert response.json()["login_url"] == login
+
+
+def test_verify_spells_unverifiable_as_403_for_nginx(api: TestClient, sms: FixtureServer) -> None:
+    # nginx's auth_request turns anything but 2xx/401/403 into a bare 500.
+    sms.add(VERIFY, Route(body=b"down", status=503, content_type="text/plain"))
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    assert api.get("/api/auth/verify").status_code == 403
+
+
+def test_the_api_refuses_a_caller_without_a_login(api: TestClient) -> None:
+    response = api.get("/api/settings")
+    assert response.status_code == 401
+    assert response.json()["login_url"] == get_settings().login_url
+
+
+def test_the_api_serves_a_caller_with_a_login(api: TestClient) -> None:
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    assert api.get("/api/settings").status_code == 200
+
+
+def test_the_api_answers_503_when_sms_cannot_be_asked(api: TestClient, sms: FixtureServer) -> None:
+    sms.add(VERIFY, Route(body=b"down", status=500, content_type="text/plain"))
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    assert api.get("/api/settings").status_code == 503
+
+
+@pytest.mark.parametrize("path", ["/api/health", "/api/health/live", "/api/metrics"])
+def test_probes_stay_open(api: TestClient, path: str) -> None:
+    assert api.get(path).status_code != 401
+
+
+def test_health_states_the_environment(api: TestClient) -> None:
+    body = api.get("/api/health").json()
+    assert body["environment"] == "dev"
+    assert body["login_required"] is True
+
+
+def test_a_websocket_without_a_login_is_refused(api: TestClient) -> None:
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with api.websocket_connect(
+            "/ws/jobs/none", headers={"Origin": "https://dev-sridce.samsungcloud.tv"}
+        ):
+            pass
+    assert closed.value.code == 1008
+
+
+def test_a_websocket_from_another_site_is_refused(api: TestClient) -> None:
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with api.websocket_connect("/ws/jobs/none", headers={"Origin": "https://evil.example.test"}):
+            pass
+    assert closed.value.code == 1008
+
+
+def test_local_needs_no_login(origin: FixtureServer) -> None:
+    with TestClient(create_app()) as client:
+        assert client.get("/api/settings").status_code == 200
+        assert client.get("/api/auth/verify").headers[auth.USER_HEADER] == "local"
+    assert _calls(origin) == []

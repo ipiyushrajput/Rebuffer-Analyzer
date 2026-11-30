@@ -123,6 +123,10 @@ def create_app() -> FastAPI:
         openapi_url="/api/openapi.json",
     )
 
+    # The SMS login check runs inside CORS, so a refusal still carries the CORS headers.
+    from app.auth import AuthMiddleware
+
+    app.add_middleware(AuthMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -134,6 +138,7 @@ def create_app() -> FastAPI:
 
     from app.api import (
         aging,
+        auth,
         batch,
         bulk,
         cascada,
@@ -152,6 +157,7 @@ def create_app() -> FastAPI:
     from app.ws import routes as ws_routes
 
     app.include_router(health.router, prefix="/api")
+    app.include_router(auth.router, prefix="/api")
     app.include_router(settings_api.router, prefix="/api")
     app.include_router(realtime.router, prefix="/api")
     app.include_router(aging.router, prefix="/api")

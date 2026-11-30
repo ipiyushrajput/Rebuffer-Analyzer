@@ -148,7 +148,7 @@ def test_the_ubuntu_installer_keeps_the_host_env_and_fails_loudly() -> None:
     # `nginx -t && reload` under `set -e` reports Done over a site nginx refused.
     assert "nginx -t || fail" in install
     # The page calls /api on its own origin, so one build serves the IP, a hostname and HTTPS.
-    assert "107.109.131.68:${FRONTEND_PORT}/api" not in install
+    assert "VITE_API_BASE=http" not in install
     assert "sys.version_info < (3, 11)" in install, "the installer must refuse Python < 3.11"
 
 
@@ -203,6 +203,74 @@ def test_one_nginx_snippet_serves_every_streamlens_path_under_the_prefix() -> No
     assert snippet.count("absolute_redirect off;") >= 2
 
 
+def _location_bodies(snippet: str) -> dict[str, str]:
+    """Each top-level `location … {` with the text up to the next one."""
+    bodies: dict[str, str] = {}
+    current = ""
+    for line in snippet.splitlines():
+        if line.startswith("location "):
+            current = line.rstrip(" {")
+            bodies[current] = ""
+        elif current:
+            bodies[current] += line + "\n"
+    return bodies
+
+
+def test_nothing_under_the_prefix_is_served_without_the_sms_login_but_healthz() -> None:
+    snippet = _read(SNIPPET)
+    base = "${STREAMLENS_BASE_PATH}"
+    bodies = _location_bodies(snippet)
+    check = f"auth_request {base}/_auth;"
+    for location in (
+        f"location = {base}/health",
+        f"location {base}/api/",
+        f"location {base}/ws/",
+        f"location {base}/",
+    ):
+        assert check in bodies[location], f"`{location}` must ask the backend first"
+    assert check not in bodies[f"location = {base}/healthz"], "the load balancer needs healthz open"
+    auth = bodies[f"location = {base}/_auth"]
+    assert "internal;" in auth
+    assert "proxy_pass http://${STREAMLENS_BACKEND}/api/auth/verify;" in auth
+    assert "proxy_pass_request_body off;" in auth
+    # A page is sent to the sign-in page; an API call or a WebSocket is told where it is.
+    assert "error_page 401 = @streamlens_login;" in bodies[f"location {base}/"]
+    for location in (f"location {base}/api/", f"location {base}/ws/"):
+        assert "error_page 401 = @streamlens_refused;" in bodies[location]
+        assert "proxy_set_header X-StreamLens-User $sl_user;" in bodies[location]
+    # SMS that cannot answer (403 from the check) and a backend that is down (500) let nobody in.
+    assert snippet.count("error_page 403 500 = @streamlens_unverifiable;") == 4
+    assert "return 302 $sl_login;" in bodies["location @streamlens_login"]
+
+
+def test_the_backend_listens_where_install_sh_says() -> None:
+    unit = _read(ROOT / "deploy" / "rba-backend.service")
+    assert "--host ${RBA_HOST}" in unit
+    assert "--host 0.0.0.0" not in unit
+    assert "Environment=RBA_HOST=127.0.0.1" in unit
+    install = _read(ROOT / "deploy" / "install.sh")
+    assert 'if [ "$ROLE" = backend ]; then bind_host=0.0.0.0; else bind_host=127.0.0.1; fi' in install
+    example = _read(ROOT / "backend" / ".env.example")
+    assert "RBA_HOST=127.0.0.1" in example
+    assert "RBA_ENV=local" in example
+
+
+def test_no_tracked_file_names_a_deployment_address() -> None:
+    import subprocess
+
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.split()
+    address = ".".join(("107", "109", "131", "68"))
+    carriers = [
+        name
+        for name in tracked
+        if (ROOT / name).is_file()
+        and address in (ROOT / name).read_text(encoding="utf-8", errors="ignore")
+    ]
+    assert carriers == []
+
+
 def test_every_layout_mounts_the_same_snippet_and_none_serves_the_ui_at_the_root() -> None:
     site = _read(ROOT / "deploy" / "rba-frontend.nginx.conf")
     docker_site = _read(ROOT / "frontend" / "nginx.conf")
@@ -240,4 +308,4 @@ def test_the_frontend_is_built_under_streamlens_by_default() -> None:
     compose = _read(ROOT / "docker-compose.yml")
     assert "VITE_BASE_PATH: /streamlens/" in compose
     assert "STREAMLENS_BACKEND: ${STREAMLENS_BACKEND:-backend:8010}" in compose
-    assert "107.109.131.68" not in compose, "no address is built into the bundle"
+    assert "VITE_API_BASE: http" not in compose, "no address is built into the bundle"

@@ -41,3 +41,36 @@ describe('paths under the base the app is served from', () => {
     expect(wsUrl('/ws/realtime/r1')).toBe(`ws://${window.location.host}/ws/realtime/r1`)
   })
 })
+
+describe('a lapsed SMS login', () => {
+  const login = 'https://sms.example.test/'
+
+  it('names the sign-in page for a 401 that carries one', async () => {
+    const { loginRedirect } = await clientUnder('/streamlens/')
+    expect(loginRedirect(401, { detail: 'x', login_url: login })).toBe(login)
+  })
+
+  it('follows nothing else', async () => {
+    const { loginRedirect } = await clientUnder('/streamlens/')
+    expect(loginRedirect(403, { login_url: login })).toBeNull()
+    expect(loginRedirect(503, { login_url: login })).toBeNull()
+    expect(loginRedirect(401, { detail: 'x' })).toBeNull()
+    expect(loginRedirect(401, 'text body')).toBeNull()
+    expect(loginRedirect(401, { login_url: 'javascript:alert(1)' })).toBeNull()
+  })
+
+  it('sends the page there when an API call is refused', async () => {
+    const { api } = await clientUnder('/streamlens/')
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ detail: 'Sign in', login_url: login }), { status: 401 }),
+      ),
+    )
+    await expect(api.get('/settings')).rejects.toThrow('Sign in')
+    expect(assign).toHaveBeenCalledWith(login)
+    vi.unstubAllGlobals()
+  })
+})

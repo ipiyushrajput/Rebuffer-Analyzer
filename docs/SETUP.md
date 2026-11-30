@@ -30,7 +30,7 @@ installers refuse it outright.
 
 Ubuntu has two paths. [**Development**](#ubuntu--development) runs from the checkout with
 `make`. [**Production server**](#ubuntu--production-server) installs into `/opt/rba` with a
-systemd service and an nginx site, and is what `107.109.131.68` runs.
+systemd service and an nginx site, and is what the dev, stg and prd servers run.
 
 ---
 
@@ -262,7 +262,7 @@ On a first install the database is not configured yet, so the health line reads
 `degraded - database`. Fill it in and re-run:
 
 ```bash
-sudo nano /opt/rba/backend/.env     # DB_*, and for production RBA_STORAGE_BACKEND=s3 etc.
+sudo nano /opt/rba/backend/.env     # RBA_ENV (dev|stg|prd), DB_*, and for production RBA_STORAGE_BACKEND=s3 etc.
 sudo deploy/install.sh              # applies the migrations and restarts with the settings
 ```
 
@@ -285,10 +285,47 @@ curl -s http://127.0.0.1:8010/api/health | python3 -m json.tool              # "
 # on the frontend machine
 curl -s http://<backend-ip>:8010/api/health                                  # the firewall is open
 curl -s http://127.0.0.1:8080/streamlens/healthz                             # ok
-curl -s http://127.0.0.1:8080/streamlens/health | python3 -m json.tool       # through nginx
+curl -s http://127.0.0.1:8080/streamlens/health | python3 -m json.tool       # through nginx (local only)
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/streamlens/       # 302 to SMS outside local
 ```
 
-Then open `http://<frontend>:8080/streamlens/` (or `https://<site>/streamlens/`).
+Then open StreamLens from its tab in SMS (or `http://<frontend>:8080/streamlens/` with
+`RBA_ENV=local`).
+
+### SMS login
+
+`RBA_ENV` in `backend/.env` names the environment, and everything that differs between them
+follows from it (the table is `ENVIRONMENTS` in `backend/app/config.py`):
+
+| `RBA_ENV` | Site and SMS origin | Login |
+|---|---|---|
+| `local` (default) | `http://127.0.0.1` | none: everything is open |
+| `dev` | `https://dev-sridce.samsungcloud.tv` | SMS |
+| `stg` | `https://stg-sridce.samsungcloud.tv` | SMS |
+| `prd` | `https://sridtvplus-sms.samsungcloud.tv` | SMS |
+
+StreamLens has no login of its own. SMS's sign-in leaves a `cnamet` cookie in the browser, and
+it travels with every request to `/streamlens/` on the same domain. For each request nginx asks
+the backend (`GET /api/auth/verify`, through `auth_request`), and the backend asks SMS:
+`POST /sms/v1/auth/isAuthenticated` with that cookie. SMS answers `"Status": "Pass"` for a
+valid login and 403 otherwise.
+
+- **SMS is asked once per login**, and the answer is trusted until the token's own expiry
+  (about four hours). Clicks, API calls and WebSockets after that are answered from memory.
+  `RBA_SMS_AUTH_MAX_CACHE_S` re-asks sooner, if an SMS logout must take effect within minutes.
+- **Without a valid login** a page is redirected to the SMS sign-in page; an API call gets 401
+  naming it, and the page follows. After signing in, open StreamLens from SMS again.
+- **If SMS cannot be reached**, nobody is let in (503) and nobody is sent in a circle. Check
+  from the backend machine:
+  `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<sms-host>/sms/v1/auth/isAuthenticated`
+  (403 without a cookie means it is reachable).
+- `/streamlens/healthz` is the only open path, for the load balancer.
+- No SMS secret is configured: the check uses the visitor's own cookie. The token is never
+  logged or stored; the backend keeps only its SHA-256 while it is valid.
+
+To switch an installation, set `RBA_ENV=dev` (or `stg`, `prd`) in `/opt/rba/backend/.env` and
+run `sudo deploy/install.sh` again. `curl -s http://127.0.0.1:8010/api/health` states the
+environment and `"login_required"`.
 
 ### Running it
 
@@ -638,7 +675,7 @@ Three ways to get one, in the order they cost anything:
 | Route | Certificate | What it takes |
 |---|---|---|
 | Open the app at `http://localhost:8080/streamlens/` **on the deployment host itself** | none | Nothing. `localhost` and `127.0.0.1` are secure contexts by definition. |
-| Trust the origin in Chrome: `--unsafely-treat-insecure-origin-as-secure=http://107.109.131.68:8080`, or the `OverrideSecurityRestrictionsOnInsecureOrigin` enterprise policy | none | A flag per machine, or one policy for the fleet. Designed for internal deployments. |
+| Trust the origin in Chrome: `--unsafely-treat-insecure-origin-as-secure=http://<host>:8080`, or the `OverrideSecurityRestrictionsOnInsecureOrigin` enterprise policy | none | A flag per machine, or one policy for the fleet. Designed for internal deployments. |
 | Serve the page over HTTPS | self-signed or an internal CA | An nginx `listen 443` block and a certificate the browsers trust. |
 
 The preview logs the licence lifecycle into the run's own event log — the key session opening,

@@ -6,6 +6,7 @@ read it from `Thresholds` so the Settings tab can change behaviour without a cod
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
@@ -272,6 +273,50 @@ class Thresholds(BaseModel):
     segment_retry_backoff_s: float = 0.5
 
 
+@dataclass(frozen=True)
+class Environment:
+    """One deployment: the origin its UI is served from and whether SMS logs visitors in."""
+
+    name: str
+    origin: str
+    login_required: bool
+    cors_origins: tuple[str, ...]
+
+
+# Domains are not secrets, so they live here; `.env` names the row and can override a value.
+ENVIRONMENTS: dict[str, Environment] = {
+    "local": Environment(
+        "local",
+        "http://127.0.0.1:5173",
+        False,
+        (
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "http://127.0.0.1:8080",
+            "http://localhost:8080",
+        ),
+    ),
+    "dev": Environment(
+        "dev",
+        "https://dev-sridce.samsungcloud.tv",
+        True,
+        ("https://dev-sridce.samsungcloud.tv",),
+    ),
+    "stg": Environment(
+        "stg",
+        "https://stg-sridce.samsungcloud.tv",
+        True,
+        ("https://stg-sridce.samsungcloud.tv",),
+    ),
+    "prd": Environment(
+        "prd",
+        "https://sridtvplus-sms.samsungcloud.tv",
+        True,
+        ("https://sridtvplus-sms.samsungcloud.tv",),
+    ),
+}
+
+
 class Settings(BaseSettings):
     """Process configuration. Values come from `backend/.env`, which is git-ignored."""
 
@@ -290,10 +335,27 @@ class Settings(BaseSettings):
     db_name: str = Field(default="rba")
     db_table_prefix: str = Field(default="")
 
-    rba_host: str = "0.0.0.0"
+    # Where this deployment runs: local, dev, stg or prd (`ENVIRONMENTS` below). It decides
+    # the site's origin, whether the SMS login is checked, and where a refused visitor is sent.
+    rba_env: str = "local"
+    rba_host: str = "127.0.0.1"
     rba_port: int = 8010
+    # Overrides of the environment's own values; empty takes the table's.
     rba_public_origin: str = ""
-    rba_cors_origins: str = "http://107.109.131.68:8080,http://localhost:5173"
+    rba_cors_origins: str = ""
+
+    # The SMS login (`app/auth.py`). The check forwards the visitor's own SMS cookie, so no
+    # credential of ours is involved; the base URL overrides the environment's SMS origin.
+    rba_sms_base_url: str = ""
+    rba_sms_cookie_name: str = "cnamet"
+    rba_sms_verify_path: str = "/sms/v1/auth/isAuthenticated"
+    rba_sms_timeout_s: float = 10.0
+    # A token is trusted until its own `exp`; one without a readable `exp` for this long.
+    rba_sms_auth_fallback_s: int = 4 * 3600
+    # Re-ask SMS sooner than `exp` (seconds); 0 keeps a verdict until the token expires.
+    rba_sms_auth_max_cache_s: int = 0
+    # How long a token SMS refused is refused without asking again.
+    rba_sms_auth_refused_cache_s: int = 60
 
     rba_data_dir: Path = BACKEND_ROOT / "var"
     rba_reports_dir: Path = BACKEND_ROOT / "var" / "reports"
@@ -411,8 +473,36 @@ class Settings(BaseSettings):
     drm_license_url: str = ""
 
     @property
+    def environment(self) -> Environment:
+        """This deployment's row of `ENVIRONMENTS`; an unknown name is refused at startup."""
+        name = self.rba_env.strip().lower()
+        if name not in ENVIRONMENTS:
+            choices = ", ".join(ENVIRONMENTS)
+            raise ValueError(f"RBA_ENV={self.rba_env!r}; expected one of {choices}.")
+        return ENVIRONMENTS[name]
+
+    @property
+    def site_origin(self) -> str:
+        """The origin the UI is served from, e.g. https://dev-sridce.samsungcloud.tv."""
+        return (self.rba_public_origin.strip() or self.environment.origin).rstrip("/")
+
+    @property
+    def sms_origin(self) -> str:
+        return (self.rba_sms_base_url.strip() or self.environment.origin).rstrip("/")
+
+    @property
+    def login_required(self) -> bool:
+        return self.environment.login_required
+
+    @property
+    def login_url(self) -> str:
+        """Where a visitor without a valid SMS login is sent: the SMS home page."""
+        return f"{self.sms_origin}/"
+
+    @property
     def cors_origins(self) -> list[str]:
-        return [o.strip() for o in self.rba_cors_origins.split(",") if o.strip()]
+        configured = [o.strip() for o in self.rba_cors_origins.split(",") if o.strip()]
+        return configured or list(self.environment.cors_origins)
 
     @property
     def database_url(self) -> str:

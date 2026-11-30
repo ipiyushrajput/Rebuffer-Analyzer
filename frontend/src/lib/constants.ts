@@ -24,6 +24,12 @@ export function isTerminal(status: string | undefined | null): boolean {
 /** How often a tab re-reads work that is actually in flight. */
 export const LIVE_POLL_MS = 4000
 
+/**
+ * How often the rail re-reads /api/health: once an hour. The query also refetches when the
+ * tab regains focus, so a badge is never an hour stale after a break.
+ */
+export const HEALTH_POLL_MS = 60 * 60 * 1000
+
 export const REBUFFER_RATIO_THRESHOLD_DEFAULT = 0.25
 
 export const SEVERITIES = ['CRITICAL', 'ERROR', 'WARN', 'INFO', 'PASS'] as const

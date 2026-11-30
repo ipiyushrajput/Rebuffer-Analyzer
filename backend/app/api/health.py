@@ -91,6 +91,9 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok" if not degraded else "degraded",
         "version": VERSION,
+        "environment": settings.environment.name,
+        # Whether visitors must hold a valid SMS login (every environment but local).
+        "login_required": settings.login_required,
         "degraded": degraded,
         "checks": checks,
         "limits": {

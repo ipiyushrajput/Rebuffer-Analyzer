@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from app import secret_store
 from app.analysis.review import AckMatch, is_acknowledged
-from app.config import PRODUCT_NAME
+from app.config import PRODUCT_NAME, get_settings
 from app.db import session as db_session
 from app.db.models import SettingRow
 
@@ -83,6 +83,15 @@ async def save(settings: AlertSettings) -> None:
         else:
             row.value = value
             row.updated_at = dt.datetime.now(dt.UTC)
+
+
+def default_origin() -> str:
+    """Where links point when the alert settings name no origin: this environment's UI.
+
+    Only a deployed environment has an address others can open; `local` links nowhere.
+    """
+    settings = get_settings()
+    return f"{settings.site_origin}/streamlens" if settings.login_required else ""
 
 
 def message(
@@ -172,7 +181,7 @@ class JobAlerts:
                 job_id=self.job_id,
                 job_type=self.job_type,
                 finding=finding,
-                origin=self.settings.public_origin,
+                origin=self.settings.public_origin or default_origin(),
             ),
         )
         if not ok:

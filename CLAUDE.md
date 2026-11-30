@@ -170,6 +170,22 @@ frontend/src/
   licensed solely by a number both playlists carry for moments that do not overlap. A video
   segment whose audio never arrives produces no pair at all, and `AUD-006` reports it. `AUD-006` and
   `AUD-007` run once at the end over everything sampled.
+- **Outside `local`, nothing under `/streamlens/` is served without a valid SMS login.**
+  StreamLens has no login of its own; it opens from SMS, whose sign-in leaves the `cnamet`
+  cookie (a JWT). nginx asks `GET /api/auth/verify` before the page, its assets, the API and
+  the WebSockets (`auth_request`); `/streamlens/healthz` alone is open. `app/auth.py` asks SMS
+  (`POST /sms/v1/auth/isAuthenticated` with that cookie, never SMS's own login APIs) **once per
+  token** and trusts a Pass until the token's own `exp` — about four hours — so a signed-in
+  user's clicks never reach SMS; a token whose `exp` has passed is refused without a call, a
+  refusal is remembered for a minute, and an SMS that cannot answer is never remembered and
+  never lets anyone in (it fails closed). The cache holds the token's SHA-256, never the token,
+  and the token is never logged. `auth_request` accepts only 2xx/401/403, so the endpoint spells
+  "SMS cannot answer" as 403 and the template turns it into 503; 401 redirects a page to the SMS
+  sign-in page (`X-Login-URL`) and answers an API call with 401 JSON naming it, which
+  `src/api/client.ts` follows. `AuthMiddleware` applies the same check to `/api` and `/ws`
+  reaching the backend directly (exempt: the check itself, `/api/health*`, `/api/metrics`), and
+  a WebSocket from another origin is refused. The rail's health poll runs once an hour
+  (`HEALTH_POLL_MS`) and on focus.
 - **StreamLens lives under `/streamlens/`, never at `/`.** The frontend machine serves other
   things, so the UI, the API and the WebSockets are `/streamlens/`, `/streamlens/api/…` and
   `/streamlens/ws/…`, plus `/streamlens/health` (the backend's health) and
@@ -478,8 +494,12 @@ frontend/src/
 
 ## Deployment
 
-`107.109.131.68` — backend (uvicorn) on **8010**, frontend (nginx) on **8080**, UI at
-`/streamlens/`. Frontend and backend may run on separate machines: then only TCP 8010 from
+`RBA_ENV` in `backend/.env` names the environment — `local` (the default, 127.0.0.1, no
+login), `dev` (`https://dev-sridce.samsungcloud.tv`), `stg` (`https://stg-sridce.samsungcloud.tv`)
+or `prd` (`https://sridtvplus-sms.samsungcloud.tv`) — from one table, `ENVIRONMENTS` in
+`app/config.py`. Backend (uvicorn) on **8010**, bound to `RBA_HOST` (127.0.0.1 beside nginx,
+0.0.0.0 only for `--role backend`), frontend (nginx) on **8080**, UI at `/streamlens/`. No
+deployment address is written into the repository. Frontend and backend may run on separate machines: then only TCP 8010 from
 the frontend machine to the backend machine is opened between them
 (`docs/INFRA_REQUEST.md` §0).
 Port **8001 is reserved by the existing Metanalyser backend and is never used.**

@@ -170,12 +170,26 @@ if [ "$WITH_BACKEND" -eq 1 ]; then
     "$PREFIX/backend/.venv/bin/python" -m playwright install --with-deps chromium || \
     echo "note: the Playwright browser did not install; PDF export will be unavailable and HTML export still works."
 
+  if [ "$ROLE" = backend ]; then bind_host=0.0.0.0; else bind_host=127.0.0.1; fi
   if [ ! -f "$PREFIX/backend/.env" ]; then
     # Data directories go under $DATA_DIR, the one path the service may write.
     sed -e "s|=\./var|=${DATA_DIR}|" -e "s|^RBA_PORT=.*|RBA_PORT=${BACKEND_PORT}|" \
+      -e "s|^RBA_HOST=.*|RBA_HOST=${bind_host}|" \
       "$REPO_ROOT/backend/.env.example" > "$PREFIX/backend/.env"
     echo "note: fill in $PREFIX/backend/.env with the database settings, then re-run this script."
   fi
+  # The backend listens on loopback when nginx is on this machine and on every interface only
+  # when nginx is on another one. An .env from before this setting gets it added.
+  if grep -q '^RBA_HOST=' "$PREFIX/backend/.env"; then
+    current_host="$(sed -n 's/^RBA_HOST=//p' "$PREFIX/backend/.env" | tail -n1)"
+    if [ "$ROLE" = all ] && [ "$current_host" = 0.0.0.0 ]; then
+      echo "note: RBA_HOST=0.0.0.0 in $PREFIX/backend/.env exposes port $BACKEND_PORT beyond nginx; nginx is on this machine, so 127.0.0.1 is enough."
+    fi
+  else
+    printf '\n# Added by install.sh: where the backend listens.\nRBA_HOST=%s\n' "$bind_host" >> "$PREFIX/backend/.env"
+  fi
+  env_name="$(sed -n 's/^RBA_ENV=//p' "$PREFIX/backend/.env" | tail -n1)"
+  log "Environment: ${env_name:-local}$([ "${env_name:-local}" = local ] && echo ' (no SMS login; set RBA_ENV=dev, stg or prd in .env to require one)')"
   chmod 600 "$PREFIX/backend/.env"
   chown -R rba:rba "$PREFIX/backend" "$BROWSERS" "$DATA_DIR"
 
@@ -266,10 +280,13 @@ if [ "$WITH_FRONTEND" -eq 1 ] && [ "$SNIPPET_ONLY" -eq 0 ]; then
   api_code="$(curl -s -o "$api_body" -w '%{http_code}' "http://127.0.0.1:${FRONTEND_PORT}${BASE_PATH}/api/health" || true)"
   case "$api_code" in
     200) through="$(health < "$api_body")" ;;
+    401) through="HTTP 401: the SMS login is required here (RBA_ENV); open the UI from SMS" ;;
+    503) through="HTTP 503: the SMS login service cannot be reached from the backend" ;;
     502|504) through="HTTP $api_code: nginx cannot reach the backend at $BACKEND" ;;
     *) through="HTTP ${api_code:-none}" ;;
   esac
   rm -f "$api_body"
+  [ "$page" = 302 ] && page="302, to the SMS sign-in page"
   echo "  UI       : http://${host}:${FRONTEND_PORT}${BASE_PATH}/  (HTTP $page)"
   echo "  API      : http://${host}:${FRONTEND_PORT}${BASE_PATH}/api/health  ($through)"
 elif [ "$WITH_FRONTEND" -eq 1 ]; then

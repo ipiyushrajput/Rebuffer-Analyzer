@@ -15,6 +15,54 @@
 # The backend serves /api and /ws with no prefix; each proxy_pass below names the backend
 # path, so nginx strips ${STREAMLENS_BASE_PATH} on the way through.
 # Port 8001 belongs to the existing Metanalyser backend and is never used here.
+#
+# Every location but ${STREAMLENS_BASE_PATH}/healthz asks the backend first (`auth_request`),
+# and the backend asks SMS whether the visitor's `cnamet` login is valid (app/auth.py; with
+# RBA_ENV=local it lets everyone in). The subrequest answers:
+#   200  signed in: served, and the user is passed on as X-StreamLens-User;
+#   401  no valid SMS login: a page is redirected to the SMS sign-in page the backend names in
+#        X-Login-URL; an API call or a WebSocket gets 401 JSON naming it;
+#   403  SMS could not be asked (auth_request accepts only 2xx, 401 and 403, so the backend's
+#        "cannot verify" travels as 403): 503, never let through, never a redirect loop.
+# A backend that does not answer at all reaches nginx as 500 and is answered the same way.
+
+# The login check. Only the visitor's cookies go; the request body never does.
+location = ${STREAMLENS_BASE_PATH}/_auth {
+    internal;
+    proxy_pass http://${STREAMLENS_BACKEND}/api/auth/verify;
+    proxy_http_version 1.1;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Original-URI $request_uri;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 15s;
+}
+
+# A page request without a valid login goes to the SMS sign-in page.
+location @streamlens_login {
+    add_header Cache-Control "no-store" always;
+    return 302 $sl_login;
+}
+
+# An API call or a WebSocket is told where to sign in; a redirect means nothing to it.
+location @streamlens_refused {
+    default_type application/json;
+    add_header X-Login-URL $sl_login always;
+    add_header Cache-Control "no-store" always;
+    return 401 '{"detail":"Sign in to SMS to use StreamLens.","login_url":"$sl_login"}';
+}
+
+# SMS, or the backend, could not answer: nobody is let in and nobody is sent in a circle.
+location @streamlens_unverifiable {
+    default_type application/json;
+    add_header Retry-After 30 always;
+    add_header Cache-Control "no-store" always;
+    return 503 '{"detail":"The SMS login cannot be checked right now. Try again shortly."}';
+}
 
 # Redirects carry a path only: behind a load balancer that terminates HTTPS, or a container
 # whose port is mapped, the scheme and port nginx sees are not the ones the browser used.
@@ -23,7 +71,8 @@ location = ${STREAMLENS_BASE_PATH} {
     return 301 ${STREAMLENS_BASE_PATH}/;
 }
 
-# Liveness of the frontend itself, answered by nginx: what a load balancer checks.
+# Liveness of the frontend itself, answered by nginx: what a load balancer checks. It is the
+# one path open without a login, and it reports nothing but "ok".
 location = ${STREAMLENS_BASE_PATH}/healthz {
     access_log off;
     default_type text/plain;
@@ -32,7 +81,13 @@ location = ${STREAMLENS_BASE_PATH}/healthz {
 
 # The backend's health, through the same path the page uses.
 location = ${STREAMLENS_BASE_PATH}/health {
+    auth_request ${STREAMLENS_BASE_PATH}/_auth;
+    auth_request_set $sl_login $upstream_http_x_login_url;
+    auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    error_page 401 = @streamlens_refused;
+    error_page 403 500 = @streamlens_unverifiable;
     proxy_pass http://${STREAMLENS_BACKEND}/api/health;
+    proxy_set_header X-StreamLens-User $sl_user;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -41,7 +96,13 @@ location = ${STREAMLENS_BASE_PATH}/health {
 }
 
 location ${STREAMLENS_BASE_PATH}/api/ {
+    auth_request ${STREAMLENS_BASE_PATH}/_auth;
+    auth_request_set $sl_login $upstream_http_x_login_url;
+    auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    error_page 401 = @streamlens_refused;
+    error_page 403 500 = @streamlens_unverifiable;
     proxy_pass http://${STREAMLENS_BACKEND}/api/;
+    proxy_set_header X-StreamLens-User $sl_user;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -57,7 +118,13 @@ location ${STREAMLENS_BASE_PATH}/api/ {
 }
 
 location ${STREAMLENS_BASE_PATH}/ws/ {
+    auth_request ${STREAMLENS_BASE_PATH}/_auth;
+    auth_request_set $sl_login $upstream_http_x_login_url;
+    auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    error_page 401 = @streamlens_refused;
+    error_page 403 500 = @streamlens_unverifiable;
     proxy_pass http://${STREAMLENS_BACKEND}/ws/;
+    proxy_set_header X-StreamLens-User $sl_user;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
@@ -70,7 +137,13 @@ location ${STREAMLENS_BASE_PATH}/ws/ {
 }
 
 # The page. There is no client-side router, so every other path under the prefix is the app.
+# The assets location nested in it inherits the login check.
 location ${STREAMLENS_BASE_PATH}/ {
+    auth_request ${STREAMLENS_BASE_PATH}/_auth;
+    auth_request_set $sl_login $upstream_http_x_login_url;
+    auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    error_page 401 = @streamlens_login;
+    error_page 403 500 = @streamlens_unverifiable;
     absolute_redirect off;
     root ${STREAMLENS_WEBROOT};
     index index.html;

@@ -4,6 +4,8 @@ PYTHON ?= python3
 PY    := backend/.venv/bin/python
 PIP   := backend/.venv/bin/pip
 PORT  ?= 8010
+# Where the backend listens; the Vite servers proxy to it, so loopback is enough here.
+BACKEND_HOST ?= $(or $(RBA_HOST),127.0.0.1)
 FRONTEND_PORT ?= 8080
 
 .PHONY: help venv install dev backend frontend test test-backend test-frontend lint \
@@ -33,7 +35,7 @@ dev: ## Run backend and frontend together
 	wait
 
 backend: ## Run the backend with reload
-	cd backend && .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port $(PORT) --reload
+	cd backend && .venv/bin/uvicorn app.main:app --host $(BACKEND_HOST) --port $(PORT) --reload
 
 frontend: ## Run the Vite dev server
 	cd frontend && RBA_PORT=$(PORT) npm run dev
@@ -65,7 +67,7 @@ serve: ## Build the bundle and serve it on FRONTEND_PORT (8080) with the backend
 	  echo "Port 8001 belongs to the Metanalyser backend and is never used."; exit 1; fi
 	$(MAKE) build
 	@trap 'kill 0' EXIT; \
-	(cd backend && .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port $(PORT)) & \
+	(cd backend && .venv/bin/uvicorn app.main:app --host $(BACKEND_HOST) --port $(PORT)) & \
 	(cd frontend && RBA_PORT=$(PORT) npm run preview -- --port $(FRONTEND_PORT) --host) & \
 	wait
 

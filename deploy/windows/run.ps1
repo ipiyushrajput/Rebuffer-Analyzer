@@ -45,6 +45,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_common.ps1"
 
 $BackendPort = if ($env:RBA_PORT) { [int]$env:RBA_PORT } else { 8010 }
+# Where the backend listens; the Vite servers proxy to it, so loopback is enough here.
+$BackendHost = if ($env:RBA_HOST) { $env:RBA_HOST } else { '127.0.0.1' }
 $FrontendPort = if ($env:RBA_FRONTEND_PORT) { [int]$env:RBA_FRONTEND_PORT } else { 8080 }
 # The UI is served under this path (VITE_BASE_PATH, default /streamlens/); the API and the
 # WebSockets sit below it. The Vite dev server and preview both read the same variable.
@@ -144,7 +146,7 @@ switch ($Command) {
         Write-Step "Backend on http://127.0.0.1:$BackendPort - health at /api/health"
         Push-Location (Join-Path $RepoRoot 'backend')
         try {
-            & $python -m uvicorn app.main:app --host 0.0.0.0 --port $BackendPort --reload
+            & $python -m uvicorn app.main:app --host $BackendHost --port $BackendPort --reload
         } finally {
             Pop-Location
         }
@@ -171,7 +173,7 @@ switch ($Command) {
         Write-Detail 'Ctrl+C stops both.'
 
         $backend = Start-Child -File $python `
-            -Arguments @('-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', "$BackendPort", '--reload') `
+            -Arguments @('-m', 'uvicorn', 'app.main:app', '--host', $BackendHost, '--port', "$BackendPort", '--reload') `
             -WorkingDirectory (Join-Path $RepoRoot 'backend')
 
         $frontend = Start-Child -File 'cmd.exe' `
@@ -212,7 +214,7 @@ switch ($Command) {
 
         # No --reload here: jobs are held in process, and a reload would restart them.
         $backend = Start-Child -File $python `
-            -Arguments @('-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', "$BackendPort") `
+            -Arguments @('-m', 'uvicorn', 'app.main:app', '--host', $BackendHost, '--port', "$BackendPort") `
             -WorkingDirectory (Join-Path $RepoRoot 'backend')
 
         $frontend = Start-Child -File 'cmd.exe' `

@@ -49,6 +49,11 @@ Browser ──HTTPS 443 / HTTP 8080──▶ Frontend machine (nginx) ──TCP 
 
 ### Paths on the frontend machine (what users and load balancers call)
 
+Outside `RBA_ENV=local`, every path below needs a valid SMS login (the `cnamet` cookie SMS
+sets for its own domain) except `/streamlens/healthz` and `/healthz`, which stay open for the
+load balancer. A browser without one is redirected to the SMS sign-in page; an API call gets
+401. Point the load balancer health check at `/streamlens/healthz`, never `/streamlens/health`.
+
 | Path | Answered by | What it is |
 |---|---|---|
 | `/streamlens/` | nginx | The web UI (every path below it that is not one of the following) |
@@ -183,6 +188,7 @@ Also attach `AmazonSSMManagedInstanceCore` (administration) and `CloudWatchAgent
 | Destination | Purpose |
 |---|---|
 | Any HTTPS/HTTP host | The channels' origins, CDNs and ad servers (a channel can be on any CDN) |
+| The environment's SMS host (`dev-sridce.samsungcloud.tv`, `stg-sridce.samsungcloud.tv` or `sridtvplus-sms.samsungcloud.tv`) | The login check, `POST /sms/v1/auth/isAuthenticated`, once per signed-in user per token lifetime |
 | `cascada.samsungcloud.tv` | Field rebuffering metrics |
 | `sas-token.samsungqbe.com`, `osb-ussvc-v2.samsungqbe.com`, `osb-eusvc-v2.samsungqbe.com` | ORB channel catalogue (token, then the providers list) |
 | `tvp-prd-us.samsungdataplus.net` | Dataplus channel catalogue, when chosen instead of ORB; it accepts allowlisted source IPs only |

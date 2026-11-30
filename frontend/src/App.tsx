@@ -19,6 +19,7 @@ import { ChannelsTab } from './tabs/Channels'
 import { RealtimeTab } from './tabs/Realtime'
 import { ReportsTab } from './tabs/Reports'
 import { SettingsTab } from './tabs/Settings'
+import { HEALTH_POLL_MS } from './lib/constants'
 import type { ChannelPrefill } from './lib/prefill'
 
 const DEGRADED_NOTE: Record<string, string> = {
@@ -70,7 +71,9 @@ export default function App() {
   const { data: health } = useQuery({
     queryKey: ['health'],
     queryFn: endpoints.health,
-    refetchInterval: 30000,
+    // Once an hour, and again when the tab is looked at after a break.
+    refetchInterval: HEALTH_POLL_MS,
+    refetchOnWindowFocus: true,
   })
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: endpoints.settings })
   const thresholds = (settings?.thresholds as Record<string, number>) ?? {}

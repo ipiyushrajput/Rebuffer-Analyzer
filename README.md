@@ -217,7 +217,25 @@ With Docker, on either platform:
 make up             # backend :8010, UI at http://localhost:8080/streamlens/
 ```
 
-## Deployment on 107.109.131.68
+## Deployment
+
+One variable in `backend/.env` says where an installation runs, and everything that differs
+between environments follows from it:
+
+| `RBA_ENV` | UI | Login |
+|---|---|---|
+| `local` (default) | `http://127.0.0.1:5173/streamlens/` (dev), `:8080` (serve) | none |
+| `dev` | `https://dev-sridce.samsungcloud.tv/streamlens/` | SMS |
+| `stg` | `https://stg-sridce.samsungcloud.tv/streamlens/` | SMS |
+| `prd` | `https://sridtvplus-sms.samsungcloud.tv/streamlens/` | SMS |
+
+Outside `local`, StreamLens has no login of its own: it opens from SMS, and every request under
+`/streamlens/` — the page, its assets, the API and the WebSockets — needs the SMS login cookie
+(`cnamet`). nginx asks the backend (`auth_request`), the backend asks SMS
+(`POST /sms/v1/auth/isAuthenticated`) once per login and trusts the answer until the token
+expires, and a visitor without a valid login is sent to the SMS sign-in page. Only
+`/streamlens/healthz` is open, for the load balancer. See
+[`docs/SETUP.md`](docs/SETUP.md#sms-login).
 
 | Service | Port |
 |---|---|
@@ -253,7 +271,7 @@ sudo nano /opt/rba/backend/.env         # DB_*, storage, secrets — then:
 sudo deploy/install.sh                  # migrations + restart with the settings
 
 curl -s http://127.0.0.1:8010/api/health
-curl -s http://127.0.0.1:8080/streamlens/health
+curl -s http://127.0.0.1:8080/streamlens/healthz   # open; /streamlens/health needs the SMS login outside local
 sudo systemctl status rba-backend
 journalctl -u rba-backend -f
 ```

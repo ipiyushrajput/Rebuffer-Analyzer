@@ -18,6 +18,23 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The SMS login has lapsed or was never there: the server answered 401 and named the SMS
+ * sign-in page. The whole page goes there, since nothing under /streamlens/ works without it.
+ * Only an http(s) URL is followed, so a response cannot send the page anywhere else.
+ */
+export function loginRedirect(status: number, detail: unknown): string | null {
+  if (status !== 401 || typeof detail !== 'object' || detail === null) return null
+  const url = (detail as { login_url?: unknown }).login_url
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null
+  return url
+}
+
+function redirectToLogin(status: number, detail: unknown): void {
+  const url = loginRedirect(status, detail)
+  if (url && typeof window !== 'undefined') window.location.assign(url)
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -33,6 +50,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* the body is not JSON; the text is the detail */
     }
+    redirectToLogin(response.status, detail)
     const message =
       typeof detail === 'object' && detail !== null && 'detail' in detail
         ? String((detail as { detail: unknown }).detail)
