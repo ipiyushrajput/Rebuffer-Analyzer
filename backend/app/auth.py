@@ -4,7 +4,9 @@ StreamLens has no login of its own. It opens from a tab inside SMS (Smart Monito
 whose SingleID sign-in leaves a cookie (`cnamet`, a JWT) in the browser for the whole site.
 The same cookie arrives with every StreamLens request, and SMS answers
 `POST /sms/v1/auth/isAuthenticated` with it: 200 and `"Status": "Pass"` for a valid login, 403
-otherwise. A visitor without a valid login is sent to the SMS home page to sign in.
+otherwise. SMS reads the token from the `X-Access-Token` header as well as the cookie and wants
+`Menu: Login`, as its own pages send; without them it answers 403 to a valid token. A visitor
+without a valid login is sent to the SMS home page to sign in.
 
 nginx asks `GET /api/auth/verify` before serving the page, its assets, an API call or a
 WebSocket (`auth_request`), and `AuthMiddleware` applies the same check to anything reaching the
@@ -36,7 +38,6 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from http.cookies import CookieError, SimpleCookie
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -102,18 +103,42 @@ def token_expiry(token: str) -> float | None:
     return float(exp) if isinstance(exp, int | float) and not isinstance(exp, bool) else None
 
 
+def _cookies(cookie_header: str | None) -> list[tuple[str, str]]:
+    """Every name=value pair in a Cookie header, in order.
+
+    Split by hand: `SimpleCookie` stops reading, silently, at the first cookie it considers
+    malformed (a JSON value, a space, a stray quote), and every cookie after it is lost.
+    """
+    pairs: list[tuple[str, str]] = []
+    for part in (cookie_header or "").split(";"):
+        name, sep, value = part.partition("=")
+        if sep and name.strip():
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            pairs.append((name.strip(), value))
+    return pairs
+
+
 def cookie_token(cookie_header: str | None) -> str | None:
-    """The SMS token from a Cookie header, or None."""
-    if not cookie_header:
-        return None
-    jar: SimpleCookie = SimpleCookie()
-    try:
-        jar.load(cookie_header)
-    except CookieError:
-        return None
-    morsel = jar.get(get_settings().rba_sms_cookie_name)
-    value = morsel.value.strip() if morsel is not None else ""
-    return value or None
+    """The SMS token from a Cookie header, or None. The first non-empty one wins: a browser
+    sends the cookie with the most specific path first."""
+    wanted = get_settings().rba_sms_cookie_name
+    for name, value in _cookies(cookie_header):
+        if name == wanted and value:
+            return value
+    return None
+
+
+_logged: dict[str, float] = {}
+
+
+def _log_refusal(reason: str) -> None:
+    """A refusal's reason, at most once a minute per reason. Never a token or a value."""
+    now = time.time()
+    if now - _logged.get(reason, 0.0) >= 60:
+        _logged[reason] = now
+        logger.warning("SMS login refused: %s", reason)
 
 
 def _remember(key: str, verdict: Verdict, token: str) -> None:
@@ -163,7 +188,11 @@ async def _ask_sms(token: str) -> Verdict:
             method="POST",
             headers={
                 "Cookie": f"{settings.rba_sms_cookie_name}={token}",
+                settings.rba_sms_token_header: token,
+                "Menu": settings.rba_sms_menu,
+                "Origin": settings.site_origin,
                 "Accept": "application/json",
+                "User-Agent": "StreamLens",
             },
             content=b"",
             # SMS sends a signed-out visitor to its login page; that redirect is a refusal.
@@ -172,15 +201,23 @@ async def _ask_sms(token: str) -> Verdict:
     finally:
         await fetcher.aclose()
 
+    # With max_redirects=0 a redirect comes back as an error with status 0; the hop holds it.
+    last = result.hops[-1] if result.hops else None
+    if last is not None and 300 <= last.status < 400:
+        location = urlsplit(last.location or "").path or "?"
+        _log_refusal(f"SMS redirected (HTTP {last.status}) to {location}")
+        return Verdict(REFUSED, reason="The SMS login is not valid.")
     if result.error is not None and result.status == 0:
         logger.warning("the SMS login check did not answer: %s", result.error.split(":")[0])
         return Verdict(UNVERIFIABLE, reason="The SMS login service did not answer.")
-    if result.status in (401, 403) or 300 <= result.status < 400:
+    if result.status in (401, 403):
+        _log_refusal(f"SMS answered HTTP {result.status}")
         return Verdict(REFUSED, reason="The SMS login is not valid.")
     if result.status == 200:
         passed, user = _read_user(result.text)
         if passed:
             return Verdict(ALLOWED, user=user)
+        _log_refusal("SMS answered 200 without Status=Pass")
         return Verdict(REFUSED, reason="The SMS login is not valid.")
     logger.warning("the SMS login check answered HTTP %s", result.status)
     return Verdict(UNVERIFIABLE, reason=f"The SMS login service answered HTTP {result.status}.")
@@ -192,9 +229,11 @@ async def verify(token: str | None) -> Verdict:
     if not settings.login_required:
         return Verdict(ALLOWED, user="local")
     if not token:
+        _log_refusal(f"no {settings.rba_sms_cookie_name} cookie in the request")
         return Verdict(REFUSED, reason="No SMS login was presented.")
     expiry = token_expiry(token)
     if expiry is not None and expiry <= time.time():
+        _log_refusal("the token's exp has passed")
         return Verdict(REFUSED, reason="The SMS login has expired.")
 
     key = _digest(token)

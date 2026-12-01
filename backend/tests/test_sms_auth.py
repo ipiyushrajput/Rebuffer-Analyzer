@@ -123,6 +123,11 @@ def test_a_valid_login_is_let_in_and_named(sms: FixtureServer) -> None:
     (call,) = _calls(sms)
     assert call["method"] == "POST"
     assert call["headers"]["Cookie"] == f"cnamet={token}"
+    # SMS answers 403 to a valid token without these two, as its own pages send them.
+    assert call["headers"]["X-Access-Token"] == token
+    assert call["headers"]["Menu"] == "Login"
+    assert call["headers"]["Origin"] == "https://dev-sridce.samsungcloud.tv"
+    assert "Tizen" not in call["headers"]["User-Agent"]
     assert call["body"] == b""
 
 
@@ -138,7 +143,7 @@ def test_a_200_that_does_not_say_pass_is_a_refusal(sms: FixtureServer) -> None:
 
 
 def test_a_redirect_to_the_sms_login_page_is_a_refusal(sms: FixtureServer) -> None:
-    sms.add(VERIFY, Route(body=b"", redirect_to="/login"))
+    sms.add(VERIFY, Route(body=b"", status=302, headers={"Location": "/login"}))
     assert _verify(fake_jwt(time.time() + 3600)).status == auth.REFUSED
 
 
@@ -245,6 +250,59 @@ def test_the_token_is_never_logged(sms: FixtureServer, caplog: pytest.LogCapture
 
 
 # -- the cookie ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        'sess={"a":1}',
+        "x=a b",
+        'JSESSIONID=ab"c',
+        "path=/x",
+        "x=\u00e9",
+        "flag",
+        "empty=",
+    ],
+)
+def test_another_cookie_never_hides_the_token(before: str) -> None:
+    # SimpleCookie stopped reading at each of these and lost every cookie after it.
+    assert auth.cookie_token(f"{before}; cnamet=tok-123; after=1") == "tok-123"
+
+
+def test_a_quoted_token_is_unquoted_and_the_first_non_empty_one_wins() -> None:
+    assert auth.cookie_token('cnamet="tok-123"') == "tok-123"
+    assert auth.cookie_token("cnamet=; cnamet=tok-a; cnamet=tok-b") == "tok-a"
+
+
+def test_every_refusal_states_its_reason_and_never_the_token(
+    sms: FixtureServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    auth._logged.clear()
+    sms.add(VERIFY, Route(body=b'{"Status":"Fail"}', status=403, content_type="application/json"))
+    token = fake_jwt(time.time() + 3600)
+    with caplog.at_level("WARNING"):
+        _verify(token)
+        _verify(None)
+        _verify(fake_jwt(time.time() - 5))
+    assert "SMS answered HTTP 403" in caplog.text
+    assert "no cnamet cookie" in caplog.text
+    assert "exp has passed" in caplog.text
+    assert token not in caplog.text
+
+
+def test_a_redirect_names_where_it_pointed(
+    sms: FixtureServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    auth._logged.clear()
+    # The fixture answers a POST with the route's status and headers; redirect_to is GET-only.
+    sms.add(
+        VERIFY,
+        Route(body=b"", status=302, headers={"Location": "/login?next=secret-query"}),
+    )
+    with caplog.at_level("WARNING"):
+        _verify(fake_jwt(time.time() + 3600))
+    assert "redirected (HTTP 302) to /login" in caplog.text
+    assert "secret-query" not in caplog.text
 
 
 def test_the_token_is_read_from_its_cookie_only() -> None:

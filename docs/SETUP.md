@@ -307,8 +307,11 @@ follows from it (the table is `ENVIRONMENTS` in `backend/app/config.py`):
 StreamLens has no login of its own. SMS's sign-in leaves a `cnamet` cookie in the browser, and
 it travels with every request to `/streamlens/` on the same domain. For each request nginx asks
 the backend (`GET /api/auth/verify`, through `auth_request`), and the backend asks SMS:
-`POST /sms/v1/auth/isAuthenticated` with that cookie. SMS answers `"Status": "Pass"` for a
-valid login and 403 otherwise.
+`POST /sms/v1/auth/isAuthenticated` with that cookie, the same token in `X-Access-Token` and
+`Menu: Login`, as SMS's own pages send (without the two headers SMS answers 403 to a valid
+token). SMS answers `"Status": "Pass"` for a valid login and 403 otherwise. Every refusal is
+logged with its reason — `journalctl -u rba-backend | grep "SMS login refused"` — never with
+the token.
 
 - **SMS is asked once per login**, and the answer is trusted until the token's own expiry
   (about four hours). Clicks, API calls and WebSockets after that are answered from memory.

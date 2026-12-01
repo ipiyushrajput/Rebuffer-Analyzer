@@ -350,6 +350,10 @@ class Settings(BaseSettings):
     rba_sms_cookie_name: str = "cnamet"
     rba_sms_verify_path: str = "/sms/v1/auth/isAuthenticated"
     rba_sms_timeout_s: float = 10.0
+    # isAuthenticated reads the token from this header as well as the cookie, and refuses
+    # (403) a call without it or without the `Menu` header SMS's own pages send.
+    rba_sms_token_header: str = "X-Access-Token"
+    rba_sms_menu: str = "Login"
     # A token is trusted until its own `exp`; one without a readable `exp` for this long.
     rba_sms_auth_fallback_s: int = 4 * 3600
     # Re-ask SMS sooner than `exp` (seconds); 0 keeps a verdict until the token expires.

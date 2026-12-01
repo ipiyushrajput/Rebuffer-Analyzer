@@ -174,12 +174,16 @@ frontend/src/
   StreamLens has no login of its own; it opens from SMS, whose sign-in leaves the `cnamet`
   cookie (a JWT). nginx asks `GET /api/auth/verify` before the page, its assets, the API and
   the WebSockets (`auth_request`); `/streamlens/healthz` alone is open. `app/auth.py` asks SMS
-  (`POST /sms/v1/auth/isAuthenticated` with that cookie, never SMS's own login APIs) **once per
+  (`POST /sms/v1/auth/isAuthenticated` with that cookie plus the same token in `X-Access-Token`
+  and `Menu: Login`, without which SMS answers 403 to a valid token; never SMS's own login
+  APIs) **once per
   token** and trusts a Pass until the token's own `exp` — about four hours — so a signed-in
   user's clicks never reach SMS; a token whose `exp` has passed is refused without a call, a
   refusal is remembered for a minute, and an SMS that cannot answer is never remembered and
   never lets anyone in (it fails closed). The cache holds the token's SHA-256, never the token,
-  and the token is never logged. An SMS logout does not revoke a token, so trusting it until
+  and the token is never logged; every refusal logs its reason. The Cookie header is split by
+  hand, never `SimpleCookie`, which silently stops at the first malformed cookie and loses
+  `cnamet` behind it. An SMS logout does not revoke a token, so trusting it until
   `exp` is what SMS itself does. `cnamet` has no `SameSite` and no `HttpOnly`, so any API call
   other than GET/HEAD/OPTIONS whose `Origin` (else `Referer`) is not this deployment's is
   refused with 403 before SMS is asked (`auth.cross_site`); a caller sending neither header is
