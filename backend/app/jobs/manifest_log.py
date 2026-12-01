@@ -265,30 +265,31 @@ async def purge(*, cutoff: dt.datetime, pinned_cutoff: dt.datetime, running: set
     """Delete polls past retention, then every body no remaining poll refers to.
 
     A running job is never purged: an aging run longer than the retention window would
-    otherwise lose its own first hours before it finished and pinned them.
+    otherwise lose its own first hours before it finished and pinned them. Both deletes go a
+    chunk per transaction (`app/db/chunked.py`).
     """
-    from sqlalchemy import delete, exists, or_
+    from sqlalchemy import exists, or_
+
+    from app.db.chunked import delete_in_chunks
 
     running_ids = sorted(running)
-    removed = 0
-    async with db_session.session_scope() as session:
-        expired = or_(
+    expired: list[Any] = [
+        or_(
             (ManifestPoll.ts < cutoff) & ManifestPoll.pinned.is_(False),
             ManifestPoll.ts < pinned_cutoff,
         )
-        statement = delete(ManifestPoll).where(expired)
-        if running_ids:
-            statement = statement.where(ManifestPoll.job_id.not_in(running_ids))
-        result = await session.execute(statement)
-        removed += int(getattr(result, "rowcount", 0) or 0)
+    ]
+    if running_ids:
+        expired.append(ManifestPoll.job_id.not_in(running_ids))
+    removed = await delete_in_chunks(ManifestPoll, *expired)
 
-        orphan = ~exists().where(
+    orphan: list[Any] = [
+        ~exists().where(
             ManifestPoll.job_id == ManifestBody.job_id,
             ManifestPoll.body_hash == ManifestBody.body_hash,
         )
-        body_statement = delete(ManifestBody).where(orphan)
-        if running_ids:
-            body_statement = body_statement.where(ManifestBody.job_id.not_in(running_ids))
-        result = await session.execute(body_statement)
-        removed += int(getattr(result, "rowcount", 0) or 0)
+    ]
+    if running_ids:
+        orphan.append(ManifestBody.job_id.not_in(running_ids))
+    removed += await delete_in_chunks(ManifestBody, *orphan, chunk=500)
     return removed

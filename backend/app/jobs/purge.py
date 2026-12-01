@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 
 from app.config import get_settings
 from app.db import session as db_session
+from app.db.chunked import delete_in_chunks
 from app.db.models import (
     BulkItem,
     ManifestBody,
@@ -72,31 +73,40 @@ async def purge_job(job_id: str) -> Purged | None:
     """Delete one run and everything it wrote. None when there is no such run.
 
     The caller refuses a running job first: deleting the rows under a run that is still
-    writing them would leave it writing to nothing.
+    writing them would leave it writing to nothing. Rows go a chunk per transaction
+    (`app/db/chunked.py`): a day-long aging run is millions of samples, and one statement
+    deleting them held a pooled connection and row locks long enough to fail the request.
     """
     purged = Purged()
     stored: list[str] = []
     async with db_session.session_scope() as session:
-        row = await session.get(JobRow, job_id)
-        if row is None:
+        found = (
+            await session.execute(select(JobRow.storage_prefix).where(JobRow.id == job_id))
+        ).first()
+        if found is None:
             return None
-        prefix = row.storage_prefix
-        reports = (await session.execute(select(Report).where(Report.job_id == job_id))).scalars()
-        for report in reports.all():
-            purged.reports += 1
-            if report.storage_key:
-                stored.append(report.storage_key)
-            # The bytes go with the row. A disk mirror, when one was configured, goes too.
-            if report.path:
-                path = Path(report.path)
-                if path.exists():
-                    path.unlink(missing_ok=True)
-                    purged.files += 1
-        await session.execute(delete(Report).where(Report.job_id == job_id))
-        for table in SAMPLE_TABLES:
-            await session.execute(delete(table).where(table.job_id == job_id))
+        prefix = found[0]
+        # Only the keys and paths: a report's bytes are a LONGBLOB and are never read to delete.
+        reports = (
+            await session.execute(
+                select(Report.storage_key, Report.path).where(Report.job_id == job_id)
+            )
+        ).all()
+    for storage_key, path in reports:
+        purged.reports += 1
+        if storage_key:
+            stored.append(storage_key)
+        # The bytes go with the row. A disk mirror, when one was configured, goes too.
+        if path and Path(path).exists():
+            Path(path).unlink(missing_ok=True)
+            purged.files += 1
+    for table in SAMPLE_TABLES:
+        await delete_in_chunks(table, table.job_id == job_id)
+    # A report row can carry megabytes, so its chunks are small.
+    await delete_in_chunks(Report, Report.job_id == job_id, chunk=20)
+    async with db_session.session_scope() as session:
         await session.execute(delete(JobRow).where(JobRow.id == job_id))
-        purged.jobs = 1
+    purged.jobs = 1
 
     # The handle is dropped too, so a stopped run does not reappear in any listing.
     job_manager.jobs.pop(job_id, None)
@@ -132,8 +142,7 @@ async def purge_batch(job_id: str) -> Purged | None:
             total.jobs += done.jobs
             total.reports += done.reports
             total.files += done.files
-    async with db_session.session_scope() as session:
-        await session.execute(delete(BulkItem).where(BulkItem.bulk_job_id == job_id))
+    await delete_in_chunks(BulkItem, BulkItem.bulk_job_id == job_id)
     own = await purge_job(job_id)
     job_manager.jobs.pop(job_id, None)
     if own is not None:

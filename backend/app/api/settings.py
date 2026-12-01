@@ -39,7 +39,8 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "ua_profile": default_ua_profile(),
     "max_concurrent_jobs": 20,
     "bulk_default_concurrency": 5,
-    "sample_retention_days": 30,
+    # Retention of everything (`app/jobs/retention.py`); the key keeps its historical name.
+    "sample_retention_days": get_settings().rba_retention_days,
     "record_evidence_realtime": False,
     "record_evidence_aging": True,
     # The channel catalogue the backend reads (`app/tvplus/sources.py`).
@@ -109,7 +110,7 @@ async def _load_preferences() -> dict[str, Any]:
         **DEFAULT_PREFERENCES,
         "max_concurrent_jobs": settings.rba_max_concurrent_jobs,
         "bulk_default_concurrency": settings.rba_bulk_default_concurrency,
-        "sample_retention_days": settings.rba_sample_retention_days,
+        "sample_retention_days": settings.rba_retention_days,
     }
 
 

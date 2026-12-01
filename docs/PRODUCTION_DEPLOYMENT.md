@@ -173,10 +173,12 @@ layout.
 
 | Rule | Filter | Action |
 |---|---|---|
-| Full recordings | tag `retention=standard` | Expire after 30 days (`RBA_SAMPLE_RETENTION_DAYS`) |
-| Clips and archives | tag `retention=pinned` | Expire after 180 days (`RBA_PINNED_RETENTION_DAYS`) |
-| Reports | tag `retention=keep` | No expiry (optionally Glacier after 90 days) |
+| Everything StreamLens writes | prefix `channels/` (all tags) | Expire after 30 days (`RBA_RETENTION_DAYS`) |
+| Old versions (versioning on) | whole bucket | Expire noncurrent versions after 1 day |
 | Multipart | whole bucket | Abort incomplete multipart uploads after 7 days |
+
+StreamLens also deletes a run's folder itself when the run passes `RBA_RETENTION_DAYS` or is
+deleted, so the rules are a backstop. Keep the two numbers equal.
 
 ### 4.4 IAM role for the instances
 
@@ -274,9 +276,8 @@ RBA_RECORDINGS_QUOTA_GB=50
 RBA_INSTANCE_ID=<instance name, e.g. streamlens-a>
 RBA_JOB_LEASE_S=60
 
-# Retention (keep in step with the bucket lifecycle rules)
-RBA_SAMPLE_RETENTION_DAYS=30
-RBA_PINNED_RETENTION_DAYS=180
+# Retention of everything (keep in step with the bucket lifecycle rule)
+RBA_RETENTION_DAYS=30
 
 # Encrypts the CASCADA session and the alert webhook in the database
 RBA_SECRETS_KEY=<python -m app.cli secret-key>

@@ -7,6 +7,7 @@ purge loop can expire it the way an S3 lifecycle rule would.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import shutil
 from collections.abc import AsyncIterator
@@ -123,14 +124,26 @@ class LocalStorage:
     def describe(self) -> dict[str, Any]:
         return {"backend": self.backend, "root": str(self.root), "cdn": False}
 
-    async def purge(self, *, standard_before: dt.datetime, pinned_before: dt.datetime) -> int:
-        """Expire objects as the bucket's lifecycle rules would: by class and age."""
+    async def purge(
+        self,
+        *,
+        standard_before: dt.datetime,
+        pinned_before: dt.datetime,
+        keep_before: dt.datetime | None = None,
+    ) -> int:
+        """Expire objects as the bucket's lifecycle rules would: by class and age.
+
+        `keep` objects (report bytes) expire too when `keep_before` is given, which the 30-day
+        retention does. Folders left empty are removed, so the tree never fills with husks.
+        """
 
         def run() -> int:
             removed = 0
             if not self.root.exists():
                 return 0
             cutoffs = {STANDARD: standard_before.timestamp(), PINNED: pinned_before.timestamp()}
+            if keep_before is not None:
+                cutoffs[KEEP] = keep_before.timestamp()
             for marker in self.root.rglob("*" + RETENTION_SUFFIX):
                 retention = marker.read_text(encoding="utf-8").strip()
                 cutoff = cutoffs.get(retention)
@@ -141,6 +154,11 @@ class LocalStorage:
                     target.unlink(missing_ok=True)
                     marker.unlink(missing_ok=True)
                     removed += 1
+            for folder in sorted(
+                (p for p in self.root.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)
+            ):
+                with contextlib.suppress(OSError):
+                    folder.rmdir()  # only succeeds on an empty folder
             return removed
 
         return await asyncio.to_thread(run)

@@ -130,8 +130,18 @@ include /etc/nginx/snippets/streamlens.conf;
 | Encryption | SSE-S3 (AES-256) default encryption. If SSE-KMS is mandated, tell us the key ARN. |
 | Versioning | Enabled |
 | Bucket policy | Read for the CloudFront distribution's Origin Access Control only |
-| Lifecycle rules | 1. Tag `retention=standard` → expire after **30 days**. 2. Tag `retention=pinned` → expire after **180 days**. 3. Tag `retention=keep` → no expiry (Glacier IR after 90 days is fine). 4. Abort incomplete multipart uploads after **7 days**. |
-| Expected volume | Reports ~1 MB each. Network logs 1–50 MB per run. Recordings up to several GB per realtime run (30-day expiry). |
+| Lifecycle rules | 1. Prefix `channels/` → expire current versions after **30 days**. 2. Expire noncurrent versions after **1 day** (otherwise versioning keeps every expired object). 3. Abort incomplete multipart uploads after **7 days**. The JSON is below. |
+| Expected volume | Reports ~1 MB each. Network logs 1–50 MB per run. Recordings up to several GB per realtime run. Everything expires after 30 days. |
+
+```json
+{"Rules": [
+  {"ID": "streamlens-30-days", "Status": "Enabled", "Filter": {"Prefix": "channels/"},
+   "Expiration": {"Days": 30}, "NoncurrentVersionExpiration": {"NoncurrentDays": 1}},
+  {"ID": "abort-multipart", "Status": "Enabled", "Filter": {},
+   "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}}
+]}
+```
+(With `RBA_S3_PREFIX` set, the prefix is `<RBA_S3_PREFIX>/channels/`.)
 
 ## 5. IAM role for the instances
 

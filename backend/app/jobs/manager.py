@@ -19,7 +19,6 @@ from typing import Any
 from sqlalchemy import or_, select
 
 from app import alerts as alerts_module
-from app.analysis import recorder as recorder_module
 from app.analysis import replay as replay_module
 from app.analysis import review
 from app.analysis.engine import AnalysisResult, AnalysisSession, SessionOptions
@@ -28,7 +27,7 @@ from app.db import session as db_session
 from app.db.models import Finding as FindingRow
 from app.db.models import Incident as IncidentRow
 from app.db.models import Job as JobRow
-from app.db.models import PlaylistSample, PlaylistSnapshot, SegmentSample, VirtualBufferSample
+from app.db.models import VirtualBufferSample
 from app.drm import settings as drm_settings
 from app.jobs import lease, manifest_log
 from app.jobs.manifest_log import ManifestLog
@@ -632,67 +631,19 @@ class JobManager:
     # -- retention -------------------------------------------------------------
 
     async def _retention_loop(self) -> None:
-        """Purge raw samples past the retention window; findings and reports are kept."""
-        while True:
-            try:
-                await asyncio.sleep(3600)
-                await self.purge_old_samples()
-            except asyncio.CancelledError:
-                return
-            except Exception as exc:
-                logger.warning("retention pass failed: %s", type(exc).__name__)
+        """The 30-day retention pass (`app/jobs/retention.py`), on one instance at a time."""
+        from app.jobs import retention
+
+        try:
+            await retention.loop()
+        except asyncio.CancelledError:
+            return
 
     async def purge_old_samples(self) -> int:
-        from sqlalchemy import delete
+        """One retention pass now, whichever instance holds the hour; rows and files removed."""
+        from app.jobs import retention
 
-        settings = get_settings()
-        cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=settings.rba_sample_retention_days)
-        removed = 0
-        async with db_session.session_scope() as session:
-            for model in (PlaylistSample, SegmentSample, VirtualBufferSample):
-                result = await session.execute(delete(model).where(model.ts < cutoff))
-                removed += int(getattr(result, "rowcount", 0) or 0)
-
-            # Snapshots kept around an incident are pinned and survive the purge.
-            snapshot_result = await session.execute(
-                delete(PlaylistSnapshot).where(
-                    PlaylistSnapshot.ts < cutoff, PlaylistSnapshot.pinned.is_(False)
-                )
-            )
-            removed += int(getattr(snapshot_result, "rowcount", 0) or 0)
-
-        running = {
-            job_id
-            for job_id, h in self.jobs.items()
-            if h.status not in ("COMPLETED", "CANCELLED", "FAILED")
-        }
-        removed += await manifest_log.purge(
-            cutoff=cutoff,
-            pinned_cutoff=dt.datetime.now(dt.UTC)
-            - dt.timedelta(days=settings.rba_pinned_retention_days),
-            running=running,
-        )
-        removed += await asyncio.to_thread(
-            recorder_module.purge,
-            settings.rba_recordings_dir,
-            cutoff=cutoff,
-            pinned_cutoff=dt.datetime.now(dt.UTC)
-            - dt.timedelta(days=settings.rba_pinned_retention_days),
-            running=running,
-        )
-        # Archives on local disk expire by their retention class here; in S3 the bucket's
-        # lifecycle rules do the same from the objects' `retention` tags.
-        from app.storage import get_storage
-        from app.storage.local import LocalStorage
-
-        storage = get_storage()
-        if isinstance(storage, LocalStorage):
-            removed += await storage.purge(
-                standard_before=cutoff,
-                pinned_before=dt.datetime.now(dt.UTC)
-                - dt.timedelta(days=settings.rba_pinned_retention_days),
-            )
-        return removed
+        return (await retention.run_pass(force=True)).total
 
 
 def _options_from_params(params: dict[str, Any]) -> SessionOptions:

@@ -262,10 +262,22 @@ frontend/src/
   being handled in a per-task `ContextVar`, and `_record` stamps it into each evidence sample
   as `poll`, so a finding from hour three of an aging run opens on the window as it stood
   then. When a run ends, the polls a finding names and every poll inside an incident window
-  (±30 s) are pinned: ordinary polls follow `rba_sample_retention_days`, pinned ones
-  `rba_pinned_retention_days`, a running job is never purged, and orphaned bodies go with the
+  (±30 s) are pinned; both follow the retention (below), a running job is never purged, and
+  orphaned bodies go with the
   last poll that carried them. `GET /api/jobs/{id}/network-log.zip` streams every poll as a
   file, `polls.csv` and a HAR 1.2 (playlists and segment fetches) from a spooled temp file.
+- **Everything is kept 30 days, and nothing longer.** `RBA_RETENTION_DAYS` (Settings →
+  Preferences outranks it, `retention.retention_days()`) bounds every run — job, findings,
+  incidents, samples, poll log, reports with their bytes, its storage folder — and batches and
+  the CASCADA sample tables; `RBA_SAMPLE_RETENTION_DAYS` / `RBA_PINNED_RETENTION_DAYS` are
+  optional, shorter overrides. `app/jobs/retention.py` runs ten minutes after startup and then
+  hourly, on one instance (a conditional UPDATE on the `retention_pass` settings row), never on
+  a running job, and deletes through `app/db/chunked.py`: a chunk of primary keys per short
+  transaction, because one statement over a day-long run's samples held a pooled connection
+  and row locks long enough to fail every request behind it. `purge.purge_job` (the Delete
+  button) deletes the same way and never reads a report's bytes. The S3 lifecycle rule expires
+  `channels/` after the same 30 days and is only a backstop. Kept: settings, schedules,
+  acknowledgements and finding feedback.
 - **A listing sorts keys, never rows.** MySQL's filesort packs every selected column into
   `sort_buffer_size`, and a `jobs` row carries two JSON columns and five TEXT ones, so
   `select(Model).order_by(...)` over a table with history fails with error 1038, "Out of sort

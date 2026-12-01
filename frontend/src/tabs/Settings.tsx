@@ -348,8 +348,10 @@ export function SettingsTab() {
                   }
                 />
               </Field>
+              {/* One retention for everything: runs, findings, reports, poll logs, recordings,
+                  archives, batches and CASCADA samples, in the database and in storage. */}
               <Field
-                label="Sample retention (days)"
+                label="Retention (days) — everything StreamLens keeps"
                 htmlFor="pref-retention"
               >
                 <input

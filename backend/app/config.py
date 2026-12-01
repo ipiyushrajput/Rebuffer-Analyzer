@@ -375,12 +375,18 @@ class Settings(BaseSettings):
     rba_max_concurrent_jobs: int = 20
     rba_bulk_default_concurrency: int = 5
     rba_per_host_connections: int = 8
-    rba_sample_retention_days: int = 30
+    # How long everything a run, a batch or a scan leaves is kept: the run and its findings,
+    # samples, poll log, reports, recordings and archives, batches, CASCADA samples — in the
+    # database, on local disk, and in object storage. Settings → Preferences can change it at
+    # runtime (`app/jobs/retention.py::retention_days`).
+    rba_retention_days: int = 30
+    # Optional overrides, 0 = RBA_RETENTION_DAYS. `sample` is the raw measurements and an
+    # ordinary poll; `pinned` is what a finding or an incident points at.
+    rba_sample_retention_days: int = 0
     # The poll log: every playlist fetch of every run, bodies compressed and stored once per
-    # distinct content. Ordinary polls follow the sample retention; a poll a finding fired on
-    # or an incident spanned is pinned and kept this long.
+    # distinct content. A poll a finding fired on or an incident spanned is pinned.
     rba_manifest_log: bool = True
-    rba_pinned_retention_days: int = 180
+    rba_pinned_retention_days: int = 0
 
     # Stream recordings: segment files written to disk, the one thing the analyzer host
     # keeps, because video does not belong in a database row. Bounded by a quota and purged
@@ -562,6 +568,14 @@ class Settings(BaseSettings):
     def reports_on_disk(self) -> bool:
         """True when a rendered report is also mirrored into RBA_REPORTS_DIR."""
         return self.rba_report_storage.lower() in ("disk", "both")
+
+    @property
+    def sample_retention_days(self) -> int:
+        return self.rba_sample_retention_days or self.rba_retention_days
+
+    @property
+    def pinned_retention_days(self) -> int:
+        return self.rba_pinned_retention_days or self.rba_retention_days
 
     @property
     def reports_in_database(self) -> bool:

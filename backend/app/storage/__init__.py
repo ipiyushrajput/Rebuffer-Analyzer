@@ -11,9 +11,13 @@ recording) are files, not rows. They go through one interface with two implement
 Every object carries a **retention class**, which the bucket's lifecycle rules (S3) or the
 purge loop (local) act on:
 
-* `standard` — a realtime run's full recording: kept `RBA_SAMPLE_RETENTION_DAYS`;
-* `pinned` — incident clips and a finished run's archives: kept `RBA_PINNED_RETENTION_DAYS`;
-* `keep` — reports: kept until the run is deleted.
+* `standard` — a realtime run's full recording;
+* `pinned` — incident clips and a finished run's archives;
+* `keep` — reports.
+
+Every class is kept `RBA_RETENTION_DAYS` (30 by default; `app/jobs/retention.py`), with
+`RBA_SAMPLE_RETENTION_DAYS` / `RBA_PINNED_RETENTION_DAYS` as optional shorter overrides for the
+first two. The tags remain so a bucket can still give the classes different rules.
 
 The layout is one folder per channel and one per run inside it (`app/storage/keys.py`).
 """
