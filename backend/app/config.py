@@ -370,7 +370,9 @@ class Settings(BaseSettings):
     # bulk archives are built in memory and streamed either way.
     # "storage" puts the bytes in object storage (RBA_STORAGE_BACKEND) and keeps the row as the
     # index, which is what production uses.
-    rba_report_storage: str = "database"
+    # "auto" (the default): "storage" outside RBA_ENV=local, so a deployed instance keeps no
+    # report bytes in MySQL, and "database" on a developer's machine.
+    rba_report_storage: str = "auto"
 
     rba_max_concurrent_jobs: int = 20
     rba_bulk_default_concurrency: int = 5
@@ -565,9 +567,17 @@ class Settings(BaseSettings):
         return f"{self.db_table_prefix}{base}"
 
     @property
+    def report_storage(self) -> str:
+        """Where report bytes go, with `auto` resolved for this environment."""
+        chosen = self.rba_report_storage.strip().lower()
+        if chosen in ("", "auto"):
+            return "database" if self.environment.name == "local" else "storage"
+        return chosen
+
+    @property
     def reports_on_disk(self) -> bool:
         """True when a rendered report is also mirrored into RBA_REPORTS_DIR."""
-        return self.rba_report_storage.lower() in ("disk", "both")
+        return self.report_storage in ("disk", "both")
 
     @property
     def sample_retention_days(self) -> int:
@@ -580,12 +590,12 @@ class Settings(BaseSettings):
     @property
     def reports_in_database(self) -> bool:
         """True when the report bytes are stored in the reports table."""
-        return self.rba_report_storage.lower() in ("database", "db", "both", "")
+        return self.report_storage in ("database", "db", "both")
 
     @property
     def reports_in_storage(self) -> bool:
         """True when the report bytes go to object storage (local or S3)."""
-        return self.rba_report_storage.lower() in ("storage", "s3", "object")
+        return self.report_storage in ("storage", "s3", "object")
 
 
 @lru_cache(maxsize=1)

@@ -19,6 +19,8 @@ request exactly as before.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
 import logging
 import shutil
@@ -193,6 +195,49 @@ async def stored_summary(job_id: str, mode_hint: str | None = None) -> dict[str,
             loaded["_mode"] = mode
             return loaded
     return None
+
+
+# A finished run's network log rebuilt from the database, when its end-of-run archive is missing.
+_preparing: dict[str, asyncio.Task[int]] = {}
+
+
+async def store_network_log(job_id: str) -> int:
+    """Build a finished run's network log from the database and file it in its folder."""
+    from app.db import session as db_session
+    from app.db.models import Job as JobRow
+
+    prefix = await runs.prefix_for(job_id)
+    async with db_session.session_scope() as session:
+        row = await session.get(JobRow, job_id)
+    channel = row.channel_name if row is not None else None
+    return await _upload_stream(
+        keys.archive_key(prefix, NETWORK_LOG),
+        network_log.stream_archive(job_id),
+        retention=PINNED,
+        filename=f"{keys.slug(channel)}-network-log.zip",
+    )
+
+
+def _prepared(job_id: str, task: asyncio.Task[int]) -> None:
+    _preparing.pop(job_id, None)
+    if not task.cancelled() and task.exception() is not None:
+        STATS.failed += 1
+        STATS.last_error = f"network-log: {type(task.exception()).__name__}"
+        logger.error("preparing the network log of %s failed", job_id, exc_info=task.exception())
+
+
+def prepare_network_log(job_id: str) -> None:
+    """Start building the network log in the background, once, however often it is asked."""
+    task = _preparing.get(job_id)
+    if task is None or task.done():
+        task = asyncio.ensure_future(store_network_log(job_id))
+        _preparing[job_id] = task
+        task.add_done_callback(functools.partial(_prepared, job_id))
+
+
+def preparing(job_id: str) -> bool:
+    task = _preparing.get(job_id)
+    return task is not None and not task.done()
 
 
 async def find(job_id: str, name: str) -> str | None:

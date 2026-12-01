@@ -178,7 +178,16 @@ export function Player({ src, onEvent, drm }: Props) {
       const hls = new Hls({
         lowLatencyMode: false,
         enableWorker: true,
-        backBufferLength: 30,
+        /*
+         * Every byte the preview plays crosses the shared load balancer through /api/proxy.
+         * The analysis is measured on the server whatever the preview does, so the preview
+         * takes no more than its own box shows (`capLevelToPlayerSize`) and holds a short
+         * buffer, which cuts the video carried through the load balancer per viewer.
+         */
+        capLevelToPlayerSize: true,
+        maxBufferLength: 20,
+        maxMaxBufferLength: 30,
+        backBufferLength: 10,
         emeEnabled: protectedStream,
         ...(protectedStream
           ? {

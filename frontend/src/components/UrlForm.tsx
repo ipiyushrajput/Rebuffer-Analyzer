@@ -6,7 +6,7 @@
  * common path is one field and one button.
  */
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { CHECK_SETS, VPB_MODES } from '../lib/constants'
 import { useUaProfiles } from '../lib/uaProfiles'
 import { Field, cx } from './ui'
@@ -94,6 +94,7 @@ function Toggle({
         className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brand-600"
         checked={checked}
         onChange={(event) => onChange(event.target.checked)}
+        name={label}
         disabled={disabled}
       />
       <span className="leading-snug">{label}</span>
@@ -115,6 +116,10 @@ export function UrlForm({
   disabled,
   recordLabel = 'Record stream — every segment of every rendition',
 }: Props) {
+  // Realtime and Aging both render this form and stay mounted, so every id is made unique to
+  // its instance; a fixed id here appeared twice in the page.
+  const uid = useId()
+  const fid = (name: string) => `${uid}-${name}`
   const uaProfiles = useUaProfiles()
   const [expanded, setExpanded] = useState(false)
   const [showOptions, setShowOptions] = useState(false)
@@ -134,9 +139,9 @@ export function UrlForm({
   return (
     <div className="space-y-3">
       <div className="grid gap-3 lg:grid-cols-[1fr_260px]">
-        <Field label="Playback URL" htmlFor="playback-url">
+        <Field label="Playback URL" htmlFor={fid('playback-url')}>
           <input
-            id="playback-url"
+            id={fid('playback-url')}
             className="input-mono"
             placeholder="https://cdn.example/live/channel/master.m3u8?hdnts=…"
             value={value.playback_url}
@@ -145,9 +150,9 @@ export function UrlForm({
             spellCheck={false}
           />
         </Field>
-        <Field label="Channel name" htmlFor="channel-name">
+        <Field label="Channel name" htmlFor={fid('channel-name')}>
           <input
-            id="channel-name"
+            id={fid('channel-name')}
             className="input"
             placeholder="Samsung TV Plus — Channel 1"
             value={value.channel_name}
@@ -178,6 +183,7 @@ export function UrlForm({
             className="h-3.5 w-3.5 accent-pink-500"
             checked={value.options.record_stream ?? false}
             onChange={(event) => setOptions({ record_stream: event.target.checked })}
+            name="record_stream"
             disabled={disabled}
           />
           {recordLabel}
@@ -201,9 +207,9 @@ export function UrlForm({
               ['ssai_url', 'SSAI (MediaTailor) URL'],
             ] as const
           ).map(([field, label]) => (
-            <Field key={field} label={label} htmlFor={field}>
+            <Field key={field} label={label} htmlFor={fid(field)}>
               <input
-                id={field}
+                id={fid(field)}
                 className="input-mono"
                 value={value[field]}
                 onChange={(e) => set({ [field]: e.target.value } as Partial<UrlFormValue>)}
@@ -217,9 +223,9 @@ export function UrlForm({
       {showOptions && (
         <div className="space-y-4 rounded-tile border border-surface-line bg-surface-raised p-4">
           <div className="grid gap-3 lg:grid-cols-3">
-            <Field label="User-Agent profile" htmlFor="ua-profile">
+            <Field label="User-Agent profile" htmlFor={fid('ua-profile')}>
               <select
-                id="ua-profile"
+                id={fid('ua-profile')}
                 className="input"
                 value={value.options.ua_profile}
                 onChange={(e) => setOptions({ ua_profile: e.target.value })}
@@ -234,9 +240,9 @@ export function UrlForm({
                 ))}
               </select>
             </Field>
-            <Field label="Virtual buffer sensitivity" htmlFor="vpb-mode">
+            <Field label="Virtual buffer sensitivity" htmlFor={fid('vpb-mode')}>
               <select
-                id="vpb-mode"
+                id={fid('vpb-mode')}
                 className="input"
                 value={value.options.vpb_mode ?? ''}
                 onChange={(e) => setOptions({ vpb_mode: e.target.value || null })}
@@ -283,6 +289,8 @@ export function UrlForm({
               <input
                 className="input-mono max-w-[220px]"
                 placeholder="KID"
+                aria-label="Key ID (KID), 32 hex characters"
+                name="clear_key_kid"
                 value={keyPair.kid}
                 onChange={(e) => setKeyPair({ ...keyPair, kid: e.target.value })}
                 disabled={disabled}
@@ -290,6 +298,8 @@ export function UrlForm({
               <input
                 className="input-mono max-w-[220px]"
                 placeholder="KEY"
+                aria-label="Content key, 32 hex characters"
+                name="clear_key_value"
                 type="password"
                 value={keyPair.key}
                 onChange={(e) => setKeyPair({ ...keyPair, key: e.target.value })}

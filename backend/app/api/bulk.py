@@ -323,6 +323,8 @@ async def _stored_batches(limit: int) -> list[dict[str, Any]]:
             order_by=(JobRow.created_at.desc(),),
             limit=limit,
         )
+        going = purge.deleting()
+        rows = [row for row in rows if row.id not in going]
         ids = [row.id for row in rows]
         # How far each batch got, counted from its own item rows rather than from a counter
         # held in memory: the items are what the run actually wrote down.
@@ -414,7 +416,10 @@ async def read_job(job_id: str) -> dict[str, Any]:
 
 @router.delete("/jobs/{job_id}")
 async def cancel_job(
-    job_id: str, purge_record: bool = Query(default=False, alias="purge")
+    job_id: str,
+    purge_record: bool = Query(default=False, alias="purge"),
+    # Injected by FastAPI; None when a test or another module calls this directly.
+    response: Response = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     """Stop a running batch, or with `?purge=true` delete a finished one and every run in it."""
     if purge_record:
@@ -426,10 +431,14 @@ async def cancel_job(
             raise HTTPException(
                 status_code=409, detail="This bulk analysis is still running. Stop it first."
             )
-        purged = await purge.purge_batch(job_id)
+        purged = await purge.purge_within_budget(job_id, lambda: purge.purge_batch(job_id))
         if purged is None:
             raise HTTPException(status_code=404, detail="Bulk job not found")
         _bulk_tasks.pop(job_id, None)
+        if not isinstance(purged, purge.Purged):
+            if response is not None:
+                response.status_code = 202
+            return {"deleted": True, "pending": True, "id": job_id}
         return {"deleted": True, "id": job_id, **purged.as_dict()}
     parent = job_manager.get(job_id)
     if parent is None:

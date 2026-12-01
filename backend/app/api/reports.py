@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api.realtime import _interim
@@ -321,25 +321,58 @@ async def _with_curl(job_id: str, poll: dict[str, Any]) -> dict[str, Any]:
     return poll
 
 
-@router.get("/jobs/{job_id}/network-log.zip")
-async def network_log_archive(job_id: str) -> Response:
-    """Every playlist poll of the run as files, a HAR and a CSV, streamed as one ZIP.
+# Above this many polls, a finished run's log that is not in storage is built in the background
+# rather than inside the request: building it first and sending it after outlasted the load
+# balancer's idle timeout and held the server, which nginx reported as 503.
+PREPARE_ABOVE_POLLS = 2000
+RETRY_AFTER_S = 5
 
-    Read from the database, so it is complete for the whole run and is served after the run
-    has finished and after a restart.
+
+def _preparing_answer(job_id: str) -> JSONResponse:
+    return JSONResponse(
+        {
+            "ready": False,
+            "preparing": True,
+            "retry_after_s": RETRY_AFTER_S,
+            "detail": "The network log is being prepared. It downloads as soon as it is ready.",
+        },
+        status_code=202,
+        headers={"Retry-After": str(RETRY_AFTER_S), "Cache-Control": "no-store"},
+    )
+
+
+@router.get("/jobs/{job_id}/network-log.zip")
+async def network_log_archive(job_id: str, check: Annotated[bool, Query()] = False) -> Response:
+    """Every playlist poll of the run as files, a HAR and a CSV, as one ZIP.
+
+    A finished run's archive is served from storage, where the run filed it when it ended. If
+    it is not there, a small one is built in the request and a large one is prepared in the
+    background (202 with `Retry-After`) and filed, so the next request serves it from storage.
+    `?check=true` answers only whether it is ready, which the page asks before downloading.
     """
     handle = job_manager.get(job_id)
-    if handle is None or handle.status not in ("RUNNING", "PENDING"):
+    finished = handle is None or handle.status not in ("RUNNING", "PENDING")
+    if finished:
         key = await artifacts.find(job_id, artifacts.NETWORK_LOG)
         if key is not None:
+            if check:
+                return JSONResponse({"ready": True})
             return artifacts.stored_response(
                 key, media_type="application/zip", filename=f"network-log-{job_id[:8]}.zip"
             )
-    if await network_log.poll_count(job_id) == 0:
+        if artifacts.preparing(job_id):
+            return _preparing_answer(job_id)
+    count = await network_log.poll_count(job_id)
+    if count == 0:
         raise HTTPException(
             status_code=404,
             detail="This run has no poll log: it ran before the poll log existed, or wrote none.",
         )
+    if finished and count > PREPARE_ABOVE_POLLS:
+        artifacts.prepare_network_log(job_id)
+        return _preparing_answer(job_id)
+    if check:
+        return JSONResponse({"ready": True})
     return StreamingResponse(
         network_log.stream_archive(job_id),
         media_type="application/zip",

@@ -157,7 +157,7 @@ export function ErrorDataModal({
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 pt-3.5">
               <h3 className="text-body font-semibold text-ink">Errors per minute</h3>
               <label className="flex items-center gap-2 text-small text-ink-soft">
-                <input
+                <input name="errors_show_comparison"
                   type="checkbox"
                   className="h-4 w-4 accent-brand-600"
                   checked={showComparison}

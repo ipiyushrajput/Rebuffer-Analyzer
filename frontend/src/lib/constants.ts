@@ -22,7 +22,8 @@ export function isTerminal(status: string | undefined | null): boolean {
 }
 
 /** How often a tab re-reads work that is actually in flight. */
-export const LIVE_POLL_MS = 4000
+// 10 s: every poll crosses the shared load balancer, and a running job's list changes slowly.
+export const LIVE_POLL_MS = 10_000
 
 /**
  * How often the rail re-reads /api/health: once an hour. The query also refetches when the

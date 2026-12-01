@@ -139,6 +139,7 @@ export function AlertsPanel() {
             className="h-4 w-4 accent-brand-600"
             checked={draft.enabled}
             onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+            name="alerts_enabled"
           />
           Send alerts
         </label>

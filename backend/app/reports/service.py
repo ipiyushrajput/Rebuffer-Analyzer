@@ -636,3 +636,54 @@ async def delete_report(report_id: int) -> bool:
             await get_storage().delete(row.storage_key)
         await session.execute(delete(Report).where(Report.id == report_id))
         return True
+
+
+async def move_reports_to_storage(*, chunk: int = 20) -> tuple[int, int]:
+    """Move report bytes held in the database into object storage, a few rows at a time.
+
+    Each report is written to its run's folder (`reports/<file>`), then its row keeps the key
+    and loses the bytes. Rows whose bytes are already in storage are left alone. Returns
+    (reports moved, bytes moved). Safe to stop and run again.
+    """
+    storage = get_storage()
+    moved = 0
+    moved_bytes = 0
+    last_id = 0
+    while True:
+        async with db_session.session_scope() as session:
+            ids = list(
+                (
+                    await session.execute(
+                        select(Report.id)
+                        .where(
+                            Report.id > last_id,
+                            Report.content.is_not(None),
+                            Report.storage_key.is_(None),
+                        )
+                        .order_by(Report.id)
+                        .limit(chunk)
+                    )
+                ).scalars()
+            )
+        if not ids:
+            return moved, moved_bytes
+        for report_id in ids:
+            last_id = report_id
+            async with db_session.session_scope() as session:
+                # The bytes are a deferred column; this is the one read that wants them.
+                row = await session.get(Report, report_id, options=[undefer(Report.content)])
+                if row is None or row.content is None:
+                    continue
+                prefix = await runs.prefix_for(row.job_id)
+                key = keys.report_key(prefix, f"report-{row.id}.{row.format}")
+                await storage.put_bytes(
+                    key,
+                    row.content,
+                    content_type=MEDIA_TYPES.get(row.format, "application/octet-stream"),
+                    retention=KEEP,
+                    filename=f"{_slug(row.channel_name or 'report')}.{row.format}",
+                )
+                moved_bytes += len(row.content)
+                row.storage_key = key
+                row.content = None
+                moved += 1

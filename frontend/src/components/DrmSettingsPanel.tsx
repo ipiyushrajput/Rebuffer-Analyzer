@@ -139,6 +139,7 @@ export function DrmSettingsPanel() {
               className="h-4 w-4"
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
+              name="drm_enabled"
             />
             Analyse and play protected channels
           </label>
@@ -160,6 +161,7 @@ export function DrmSettingsPanel() {
               className="h-4 w-4"
               checked={decryptEvidence}
               onChange={(e) => setDecryptEvidence(e.target.checked)}
+              name="drm_decrypt_evidence"
               disabled={!enabled}
             />
             Include decrypted media in evidence bundles

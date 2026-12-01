@@ -7,7 +7,11 @@ all go through here, and a table added to a run's footprint is added once.
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import logging
 import shutil
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,6 +52,45 @@ SAMPLE_TABLES = (
 )
 
 RUNNING = ("RUNNING", "PENDING")
+
+logger = logging.getLogger(__name__)
+
+# How long a Delete request waits for its purge before answering 202 and letting it finish in
+# the background. Well inside the ALB's 60 s idle timeout and the DB pool timeout.
+REQUEST_BUDGET_S = 10.0
+PENDING = "pending"
+_background: dict[str, asyncio.Task[Purged | None]] = {}
+
+
+def deleting() -> set[str]:
+    """Runs whose deletion is still going in the background; listings leave them out."""
+    return {job_id for job_id, task in _background.items() if not task.done()}
+
+
+def _finished(job_id: str, task: asyncio.Task[Purged | None]) -> None:
+    _background.pop(job_id, None)
+    if not task.cancelled() and task.exception() is not None:
+        # The retention pass deletes it later; the failure is stated, never swallowed.
+        logger.error("deleting run %s failed", job_id, exc_info=task.exception())
+
+
+async def purge_within_budget(
+    job_id: str, run: Callable[[], Awaitable[Purged | None]]
+) -> Purged | str | None:
+    """Start a purge and wait for it up to `REQUEST_BUDGET_S`; `PENDING` when it runs on.
+
+    A day-long aging run is millions of rows; the request answers in time either way, and a
+    second Delete of the same run while it is going joins the first rather than racing it.
+    """
+    task = _background.get(job_id)
+    if task is None or task.done():
+        task = asyncio.ensure_future(run())
+        _background[job_id] = task
+        task.add_done_callback(functools.partial(_finished, job_id))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), REQUEST_BUDGET_S)
+    except TimeoutError:
+        return PENDING
 
 
 @dataclass

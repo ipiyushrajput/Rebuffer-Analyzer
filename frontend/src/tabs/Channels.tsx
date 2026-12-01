@@ -11,6 +11,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { api, endpoints, type AnalysedChannel, type ChannelReport } from '../api/client'
+import { DownloadLink } from '../components/DownloadLink'
 import { CompareRuns } from '../components/CompareRuns'
 import { FindingsList } from '../components/FindingCard'
 import { FindingSearch } from '../components/FindingSearch'
@@ -228,6 +229,7 @@ export function ChannelsTab({ thresholds, openId, onOpenChange }: Props) {
                 <input
                   className="input max-w-[240px] pl-8"
                   placeholder="Filter channels"
+                  name="channels_filter"
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
                 />
@@ -337,7 +339,7 @@ function ChannelRow({
   return (
     <tr>
       <td>
-        <input
+        <input name="channel_selected"
           type="checkbox"
           className="h-4 w-4 accent-brand-600"
           checked={selected}
@@ -526,10 +528,10 @@ function ChannelDetail({
           ) : (
             <>
               <ReportLinks reports={reports} />
-              <a className="btn-ghost btn-sm" href={endpoints.networkLogUrl(channelId)}>
+              <DownloadLink className="btn-ghost btn-sm" href={endpoints.networkLogUrl(channelId)}>
                 <IconDownload size={13} />
                 Network log
-              </a>
+              </DownloadLink>
               {data.recording?.available && (
                 <a
                   className="btn-ghost btn-sm"

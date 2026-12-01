@@ -230,12 +230,17 @@ frontend/src/
   because applied literally they call an on-time 1080p channel a continuous rebuffer; section
   2 lists `OutputMgr` as the separate download queue. A change here needs a number from the
   player document or from the player team, never a guess.
-- **The database holds everything.** Jobs, findings, incidents, samples, snapshots, settings
-  and the rendered reports (`reports.content`, LONGBLOB on MySQL). The analyzer host keeps no
-  state, so a second instance serves a report it did not render. `RBA_REPORT_STORAGE` is
-  `database` by default; `both` mirrors a copy to `RBA_REPORTS_DIR`. Bulk archives and
-  evidence bundles are built in memory and streamed. A schema change needs an Alembic
-  revision in `backend/alembic/versions/`.
+- **The database holds the records; files go to object storage.** Jobs, findings, incidents,
+  samples, the poll log and settings live in the database; the analyzer host keeps no state,
+  so a second instance serves a report it did not render. `RBA_REPORT_STORAGE=auto` (the
+  default) sends report bytes to object storage outside `local` — megabytes of HTML per report
+  do not belong in MySQL — and keeps them in `reports.content` on a developer's machine;
+  `python -m app.cli move-reports` moves existing ones out. `findings.evidence` keeps at most
+  five samples per finding; `playlist_snapshots` is no longer written (the poll log replaced
+  it). `/api/health` reports the database size by table (`database_size`, cached ten
+  minutes). With S3, a finished run's recording never stays on the host: the retention pass
+  uploads or removes any leftover. Bulk archives and evidence bundles are built in memory and
+  streamed. A schema change needs an Alembic revision in `backend/alembic/versions/`.
 - **The database is reconciled at startup and never altered behind an operator.**
   `create_all` adds a table that is missing and never touches one that is there, so a
   revision adding a column does nothing until somebody runs it — and until then the code
@@ -278,6 +283,22 @@ frontend/src/
   button) deletes the same way and never reads a report's bytes. The S3 lifecycle rule expires
   `channels/` after the same 30 days and is only a backstop. Kept: settings, schedules,
   acknowledgements and finding feedback.
+- **A request never outlasts the shared load balancer.** StreamLens sits behind SMS's ALB, whose
+  idle timeout is 60 s, and nginx turns a backend that stops answering into 503. A Delete waits
+  at most `purge.REQUEST_BUDGET_S` (10 s) for its chunked purge and answers 202 while the rest
+  runs in the background (`purge.deleting()` hides the run from every listing meanwhile). A
+  finished run's network log missing from storage is rebuilt inline only up to
+  `PREPARE_ABOVE_POLLS`; a larger one is prepared in the background, filed in storage, and
+  answered 202 with `Retry-After` — `DownloadLink` asks `?check=true` and waits before
+  downloading. The archive writer yields to the event loop every 50 polls so the login check
+  keeps answering while it compresses. Load on the ALB is kept down by design: polling only
+  while work runs (`LIVE_POLL_MS`, 10 s), health once an hour, and the preview player capped to
+  its own size with a short buffer, since every byte it plays crosses the ALB through
+  `/api/proxy`.
+- **Every form control has an id or a name, and ids are unique on the page.** Tabs stay mounted,
+  so a component rendered in two tabs (`UrlForm` in Realtime and Aging) derives its ids from
+  React `useId`; Chrome's autofill audit lists a duplicate id, a control with neither id nor
+  name, and a label pointing at nothing.
 - **A listing sorts keys, never rows.** MySQL's filesort packs every selected column into
   `sort_buffer_size`, and a `jobs` row carries two JSON columns and five TEXT ones, so
   `select(Model).order_by(...)` over a table with history fails with error 1038, "Out of sort

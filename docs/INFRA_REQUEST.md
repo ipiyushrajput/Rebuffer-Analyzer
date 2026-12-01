@@ -104,7 +104,9 @@ include /etc/nginx/snippets/streamlens.conf;
 |---|---|
 | Listener | HTTPS 443 with an ACM certificate for the hostname in §9, HTTP → HTTPS redirect |
 | Target group | The instances on port **8080** (HTTP) |
-| Health check | `GET /streamlens/healthz` → `200`, interval 15 s |
+| Listener rule (shared ALB) | Path patterns **`/streamlens`** and **`/streamlens/*`** → the StreamLens target group. With only `/streamlens/*`, a visitor who types `/streamlens` without the slash falls through to the default target and gets its 404; with both, nginx answers `/streamlens` with a redirect to `/streamlens/`. (Alternative: a rule `/streamlens` → redirect 301 to `https://#{host}/streamlens/`.) |
+| Health check | `GET /streamlens/healthz` → `200`, interval 30 s. Never `/streamlens/health`: that path needs an SMS login (401) and reaches the backend and its database on every probe; `healthz` is answered by nginx alone |
+| Idle timeout | The default 60 s is enough: StreamLens answers every request well inside it (a large download is prepared in the background and answered 202 until ready) |
 | Stickiness | **Enabled**, LB-generated cookie, duration 1 day (required: realtime analysis is pinned to the instance running it) |
 | Idle timeout | **3600 s** (WebSocket progress streams on `/ws/*`) |
 | Access | Office / VPN CIDRs only, or WAF IP allowlist |

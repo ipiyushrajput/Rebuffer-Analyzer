@@ -607,9 +607,30 @@ not render and replacing a container loses nothing.
 
 | Value | Behaviour |
 |---|---|
-| `database` | The bytes go in `reports.content` and nothing is written to the host. **The default.** |
+| `auto` | **The default.** `storage` outside `RBA_ENV=local`, `database` on a dev machine. |
+| `storage` | Object storage (S3 in production, `/var/lib/rba/storage` otherwise); the row is the index. Keeps report bytes out of MySQL. |
+| `database` | The bytes go in `reports.content`. |
 | `both` | The database, plus a mirrored copy in `RBA_REPORTS_DIR`. |
 | `disk` | Files only, as builds before this behaved. |
+
+Reports written before this default changed stay in MySQL until moved:
+`sudo -u rba /opt/rba/backend/.venv/bin/python -m app.cli move-reports` (from
+`/opt/rba/backend`; safe to stop and run again). `python -m app.cli retention` runs one 30-day
+retention pass immediately.
+
+**Where every file lives** (bare metal; `deploy/install.sh` points every directory at
+`/var/lib/rba`, the one path the service may write):
+
+| What | `RBA_STORAGE_BACKEND=local` | `RBA_STORAGE_BACKEND=s3` |
+|---|---|---|
+| Reports (HTML/PDF) | `/var/lib/rba/storage/channels/<channel>/<day>/<job>/reports/` | `s3://<bucket>/channels/<channel>/<day>/<job>/reports/` |
+| Network log, evidence zip | same folder, `archives/` | same key, `archives/` |
+| Recording | `/var/lib/rba/recordings/<job>/` while the run records, then `.../recording/` in storage | written locally while recording, uploaded at the end, local copy deleted |
+| Everything else (runs, findings, poll log, batches) | MySQL | MySQL |
+
+Everything above expires after `RBA_RETENTION_DAYS` (30): the hourly pass deletes it in the
+database, under `/var/lib/rba`, and in S3 (backed by the bucket's lifecycle rule). To inspect
+or clear by hand: `sudo du -sh /var/lib/rba/*` and `sudo ls /var/lib/rba/storage/channels/`.
 
 An HTML report is about 1 MB, a PDF about 250 KB, and a bulk archive roughly 10 MB per
 50 channels. If you run large batches, raise MySQL's `max_allowed_packet` above the largest

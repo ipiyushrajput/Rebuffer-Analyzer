@@ -377,6 +377,7 @@ function ScheduleTable() {
               <select
                 className="input max-w-[220px]"
                 aria-label="Country to schedule"
+                name="schedule_country"
                 value={adding}
                 onChange={(e) => setAdding(e.target.value)}
               >
@@ -445,6 +446,7 @@ function ScheduleTable() {
                         className="h-4 w-4 accent-brand-600"
                         checked={row.enabled}
                         aria-label={`Weekly firing for ${row.country}`}
+                        name={`schedule_enabled_${row.country}`}
                         onChange={(e) => patch(row, { enabled: e.target.checked })}
                       />
                       {row.enabled ? 'On' : 'Off'}
@@ -454,6 +456,7 @@ function ScheduleTable() {
                     <select
                       className="input max-w-[150px]"
                       aria-label={`Weekday for ${row.country}`}
+                      name={`schedule_weekday_${row.country}`}
                       value={row.weekday}
                       onChange={(e) => patch(row, { weekday: Number(e.target.value) })}
                     >
@@ -472,6 +475,7 @@ function ScheduleTable() {
                         min={0}
                         max={23}
                         aria-label={`Hour for ${row.country}`}
+                        name={`schedule_hour_${row.country}`}
                         value={row.hour_utc}
                         onChange={(e) => patch(row, { hour_utc: Number(e.target.value) })}
                       />
@@ -482,6 +486,7 @@ function ScheduleTable() {
                         min={0}
                         max={59}
                         aria-label={`Minute for ${row.country}`}
+                        name={`schedule_minute_${row.country}`}
                         value={row.minute_utc}
                         onChange={(e) => patch(row, { minute_utc: Number(e.target.value) })}
                       />

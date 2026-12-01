@@ -562,6 +562,7 @@ function RuleCatalogue() {
             <input
               className="input max-w-[260px] pl-8"
               placeholder="Filter by id, title, layer or owner"
+              name="rule_filter"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
@@ -576,6 +577,7 @@ function RuleCatalogue() {
             className="h-4 w-4 accent-brand-600"
             checked={onlyChanged}
             onChange={(e) => setOnlyChanged(e.target.checked)}
+            name="rules_only_changed"
           />
           Only reassigned rules
         </label>
@@ -626,6 +628,7 @@ function RuleCatalogue() {
                       <select
                         className="input max-w-[130px] py-1 text-micro"
                         aria-label={`Severity for ${rule.id}`}
+                        name={`severity_${rule.id}`}
                         value={rule.severity}
                         disabled={reassign.isPending}
                         onChange={(e) =>

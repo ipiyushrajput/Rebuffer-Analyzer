@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, endpoints, type JobSummary } from '../api/client'
+import { DownloadLink } from '../components/DownloadLink'
 import { AgingAnalytics } from '../components/AgingAnalytics'
 import { FindingsList } from '../components/FindingCard'
 import { groupFindings } from '../lib/findingGroups'
@@ -304,6 +305,7 @@ export function AgingTab({ thresholds, prefill = null }: Props) {
                     className="input max-w-[240px] pl-8"
                     placeholder="Search jobs"
                     aria-label="Search aging jobs"
+                    name="aging_search"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                   />
@@ -448,9 +450,9 @@ function JobRow({
               Evidence
             </a>
           )}
-          <a className="btn-ghost btn-sm" href={endpoints.networkLogUrl(job.id)}>
+          <DownloadLink className="btn-ghost btn-sm" href={endpoints.networkLogUrl(job.id)}>
             Network log
-          </a>
+          </DownloadLink>
           {Boolean(job.options?.record_stream) && !ACTIVE.has(job.status) && (
             <a className="btn-ghost btn-sm" href={endpoints.recordingUrl(job.id)}>
               Clips

@@ -231,6 +231,40 @@ async def _expire_files(
         )
 
 
+async def _sweep_leftovers(running: set[str], result: PassResult) -> None:
+    """With S3, a finished run's recording left on this host goes to storage, then away.
+
+    A run normally moves its recording when it ends; a restart in between, or an upload that
+    failed, leaves the folder behind. A folder whose run no longer exists is removed outright.
+    """
+    import shutil
+
+    from app.reports import artifacts
+    from app.storage import get_storage
+    from app.storage.local import LocalStorage
+
+    if isinstance(get_storage(), LocalStorage):
+        return  # local storage is this host's disk: the age purge above covers it
+    root = get_settings().rba_recordings_dir
+    if not root.exists():
+        return
+    for directory in [d for d in root.iterdir() if d.is_dir() and d.name not in running]:
+        async with db_session.session_scope() as session:
+            found = (
+                await session.execute(
+                    select(JobRow.storage_prefix, JobRow.channel_name).where(
+                        JobRow.id == directory.name
+                    )
+                )
+            ).first()
+        if found is None or not found[0]:
+            await asyncio.to_thread(shutil.rmtree, directory, True)
+            result.add("leftovers", 1)
+            continue
+        if await artifacts.archive_recording(directory.name, found[0], found[1]):
+            result.add("leftovers", 1)
+
+
 async def run_pass(*, force: bool = False) -> PassResult:
     """One retention pass over everything; claimed first unless `force` (tests, the CLI)."""
     from app.jobs.lease import instance_id
@@ -252,6 +286,7 @@ async def run_pass(*, force: bool = False) -> PassResult:
         ("batches", lambda: _expire_batches(cutoff, result)),
         ("cascada", lambda: _expire_cascada(cutoff, result)),
         ("files", lambda: _expire_files(sample_cutoff, pinned_cutoff, running, result)),
+        ("leftovers", lambda: _sweep_leftovers(running, result)),
     )
     for name, step in steps:
         try:

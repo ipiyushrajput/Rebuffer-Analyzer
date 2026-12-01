@@ -354,7 +354,9 @@ there. `RBA_REPORT_STORAGE` decides where they go:
 
 | Value | Behaviour |
 |---|---|
-| `database` | The bytes go in the table and nothing is written to the host. **The default.** |
+| `auto` | **The default.** `storage` outside `RBA_ENV=local`, `database` on a dev machine. |
+| `storage` | Object storage (S3 in production, `/var/lib/rba/storage` otherwise); the row is the index. Keeps report bytes out of MySQL. |
+| `database` | The bytes go in the table. |
 | `both` | The database, plus a mirrored copy in `RBA_REPORTS_DIR`. |
 | `disk` | Files only, as builds before this behaved. |
 

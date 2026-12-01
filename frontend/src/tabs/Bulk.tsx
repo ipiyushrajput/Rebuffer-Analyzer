@@ -312,7 +312,7 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                     <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint">
                       <IconSearch size={14} />
                     </span>
-                    <input
+                    <input name="bulk_batch_search"
                       className="input max-w-[220px] pl-8"
                       placeholder="Search batches"
                       aria-label="Search bulk batches"
@@ -492,6 +492,7 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                 Choose file
                 <input
                   type="file"
+                  name="bulk_file"
                   accept=".csv,.tsv,.xlsx,.xlsm,.json"
                   className="hidden"
                   onChange={(e) => choose(e.target.files?.[0] ?? null)}
@@ -673,11 +674,12 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                       <input
                         className="input max-w-[220px] pl-8"
                         placeholder="Filter channels"
+                        name="bulk_filter"
                         value={filter}
                         onChange={(e) => setFilter(e.target.value)}
                       />
                     </label>
-                    <select
+                    <select name="bulk_sort"
                       className="input max-w-[190px]"
                       value={sortKey}
                       onChange={(e) => setSortKey(e.target.value as SortKey)}
