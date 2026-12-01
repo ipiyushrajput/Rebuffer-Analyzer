@@ -44,12 +44,12 @@ CLEAN_URL = (
 # -- the mapping -------------------------------------------------------------
 
 
-# Served by ORB only; Dataplus does not list them.
-ORB_ONLY = ("AR", "CL", "CO", "PE")
+# Served by OSB only; Dataplus does not list them.
+OSB_ONLY = ("AR", "CL", "CO", "PE")
 
 
 def test_every_documented_country_is_selectable() -> None:
-    assert set(cat.BY_CODE) == set(GROUP_A) | set(GROUP_B) | set(ORB_ONLY)
+    assert set(cat.BY_CODE) == set(GROUP_A) | set(GROUP_B) | set(OSB_ONLY)
     dataplus = {c.code for c in cat.COUNTRIES if cat.DATAPLUS in c.sources}
     assert dataplus == set(GROUP_A) | set(GROUP_B)
     assert all(c.name for c in cat.COUNTRIES), "every country carries a readable name"
@@ -323,7 +323,7 @@ def test_the_page_reports_the_url_and_date_it_was_fetched_with() -> None:
 
 @pytest.fixture()
 def client(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """The endpoint with the Dataplus catalogue selected; ORB has its own tests."""
+    """The endpoint with the Dataplus catalogue selected; OSB has its own tests."""
     from fastapi.testclient import TestClient
 
     from app.main import create_app
@@ -352,7 +352,7 @@ def test_an_unsupported_country_is_refused_before_any_request_goes_out(client: A
     assert "not a supported country" in response.json()["detail"]
 
 
-def test_a_country_only_orb_serves_is_refused_while_dataplus_is_chosen(client: Any) -> None:
+def test_a_country_only_osb_serves_is_refused_while_dataplus_is_chosen(client: Any) -> None:
     response = client.get("/api/catalogue/channels", params={"country": "CO", "env": "PRD"})
     assert response.status_code == 400
     assert "not served by the Dataplus catalogue" in response.json()["detail"]
@@ -478,3 +478,62 @@ def test_a_full_page_carrying_a_duplicate_still_offers_the_next_page() -> None:
 def test_the_count_of_removed_rows_reaches_the_response() -> None:
     """A page shorter than the origin's total has a stated reason rather than a silent one."""
     assert _duplicate_page([ROW, ROW]).as_dict()["duplicates_removed"] == 1
+
+
+# -- searching every page --------------------------------------------------------
+
+
+def _walkable(monkeypatch: pytest.MonkeyPatch, pages: int) -> list[str]:
+    """A Dataplus origin of `pages` full pages, each row distinct; returns the URLs asked for."""
+    from app.net.fetcher import Fetcher, FetchResult, Timings
+    from app.tvplus import sources
+
+    sources.clear_cache()
+    asked: list[str] = []
+
+    async def serve(self: Any, url: str, **kwargs: Any) -> FetchResult:
+        asked.append(url)
+        number = int(_query(url)["page"])
+        rows = []
+        for index in range(100):
+            row = list(ROW)
+            row[cat.IDX_NUMBER] = str(index)
+            row[cat.IDX_SERVICE_ID] = f"US{number:02d}{index:03d}"
+            row[cat.IDX_NAME] = f"Page {number} channel {index}"
+            rows.append(row)
+        body = json.dumps({"totalCount": pages * 100, "channels": rows}).encode()
+        return FetchResult(
+            requested_url=url, final_url=url, status=200, headers={}, body=body, timings=Timings()
+        )
+
+    monkeypatch.setattr(Fetcher, "fetch", serve)
+    return asked
+
+
+def test_a_search_walks_every_page_once_and_finds_the_last(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _walkable(monkeypatch, pages=3)
+    params = {"country": "US", "env": "PRD", "today": "20260915"}
+
+    found = client.get("/api/catalogue/channels", params={**params, "q": "us03099"}).json()
+    assert [c["service_id"] for c in found["channels"]] == ["US03099"]
+    assert (found["total"], found["query"], found["reports_drm"]) == (1, "us03099", False)
+    assert len(asked) == 3
+
+    by_name = client.get("/api/catalogue/channels", params={**params, "q": "page 2 channel"})
+    assert by_name.json()["total"] == 100
+    # The walk serves later searches and pages of the same country, environment and date.
+    assert len(asked) == 3
+
+    # Without a search, paging is one request per page, as before.
+    client.get("/api/catalogue/channels", params={**params, "page": 2})
+    assert len(asked) == 4
+
+
+def test_the_drm_filter_is_refused_for_dataplus(client: Any) -> None:
+    response = client.get(
+        "/api/catalogue/channels", params={"country": "US", "env": "PRD", "drm": "yes"}
+    )
+    assert response.status_code == 400
+    assert "does not report DRM" in response.json()["detail"]

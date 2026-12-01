@@ -483,15 +483,23 @@ frontend/src/
   headers, and the country/environment to `dbconnect` mapping belongs in one place,
   `app/tvplus/catalogue.py`. The tab reads the country list from `/api/catalogue/countries`
   rather than holding a second copy.
-- **There are two catalogues, and `app/tvplus/sources.py` is the only switch.** `orb`
+- **There are two catalogues, and `app/tvplus/sources.py` is the only switch.** `osb`
   (default) or `dataplus`, chosen by the `catalogue_source` preference (read from the
   settings table on every call, so every instance agrees), else `RBA_CATALOGUE_SOURCE`.
   All channels, the CASCADA scan and the batch read through it. Each `Country` names the
-  sources that serve it, and `cat.served_by()` refuses the rest. ORB (`app/tvplus/orb.py`)
-  takes a fresh `atoken` from the token service on every read, then one providers call per
-  country (US or EU host by group). The reply is paged locally and cached for five minutes,
-  so later pages reuse one read. `RBA_ORB_SERVICE_KEY` lives in `backend/.env` only; neither
-  it nor the token is logged, put in a URL the page sees, or repeated in an error.
+  sources that serve it, and `cat.served_by()` refuses the rest. OSB (`app/tvplus/osb.py`)
+  takes a fresh `atoken` from the token service on every read, then
+  `all_content_list?country=<CC>` (US or EU host by group), which names schedule zips; the one
+  with the latest `starttime` holds `rsp.providers[].channel[]`. A channel is its
+  `service_id`, `name`, the **first** `content[].content_uri` (one per programme, same stream,
+  `|COMPONENT=HLS` removed) and that entry's `drm` (`{}` clear, a `type` / `license_url`
+  protected; the licence URL is never kept). The list is cached for five minutes and only the
+  Search button reads afresh; a search (service id or name) and the DRM filter run on the
+  server over the whole list before paging, so a match on the last page is found from the
+  first. Dataplus walks every page once for a search and reports no DRM (`drm` is null).
+  `RBA_OSB_SERVICE_KEY` lives in `backend/.env` only; neither it nor the token is logged, put
+  in a URL the page sees, or repeated in an error. An earlier build called OSB "ORB": `orb`
+  as a stored preference or `RBA_CATALOGUE_SOURCE`, and `RBA_ORB_SERVICE_KEY`, still mean OSB.
 - Stopping a realtime session ends it: the player element is stopped and emptied, the store
   is reset, and the run is filed under Analysed channels. The Realtime tab returns to the
   state it was in before the analysis so the next one starts clean.

@@ -98,7 +98,7 @@ async def country_channels(country: str) -> list[cat.Channel]:
     """Every channel the catalogue lists for one country, across every page.
 
     The catalogue is read through `app.tvplus.sources`, so the source chosen in Settings
-    (Dataplus or ORB), its paging and the playback-URL cleanup are the ones the All channels
+    (Dataplus or OSB), its paging and the playback-URL cleanup are the ones the All channels
     tab already uses.
     """
     source = await sources.active_source()

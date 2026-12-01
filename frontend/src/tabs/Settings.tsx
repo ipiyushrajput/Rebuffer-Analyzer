@@ -305,7 +305,7 @@ export function SettingsTab() {
                 </select>
                 {/*
                  * Where All channels, the CASCADA scan and automated batches read each country's
-                 * channel list. ORB needs its service key on the server; the page is told only
+                 * channel list. OSB needs its service key on the server; the page is told only
                  * whether it is set.
                  */}
                 <p className="mt-1 text-micro leading-snug text-ink-muted">
@@ -313,8 +313,8 @@ export function SettingsTab() {
                   {chosenCatalogue && !chosenCatalogue.configured && (
                     <span className="text-pink-600">
                       {' '}
-                      The ORB service key is not set on the server (RBA_ORB_SERVICE_KEY in
-                      backend/.env), so ORB requests fail until it is.
+                      The OSB service key is not set on the server (RBA_OSB_SERVICE_KEY in
+                      backend/.env), so OSB requests fail until it is.
                     </span>
                   )}
                 </p>

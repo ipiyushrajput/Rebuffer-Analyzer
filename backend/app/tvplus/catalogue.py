@@ -29,16 +29,16 @@ ENVIRONMENTS = ("PRD", "STG")
 
 # The catalogue sources (`app/tvplus/sources.py`). Each country names the ones that serve it.
 DATAPLUS = "dataplus"
-ORB = "orb"
-BOTH = (ORB, DATAPLUS)
+OSB = "osb"
+BOTH = (OSB, DATAPLUS)
 
 
 @dataclass(frozen=True, slots=True)
 class Country:
     """One selectable country, the data set its channels come from, and who serves it.
 
-    `group` is Dataplus's split and ORB's region at once: group A countries are read from
-    ORB's US endpoint, group B from its EU endpoint.
+    `group` is Dataplus's split and OSB's region at once: group A countries are read from
+    OSB's US endpoint, group B from its EU endpoint.
     """
 
     code: str
@@ -62,17 +62,17 @@ GROUP_DBCONNECT: dict[str, dict[str, int]] = {
 }
 
 COUNTRIES: tuple[Country, ...] = (
-    Country("AR", "Argentina", "A", (ORB,)),
+    Country("AR", "Argentina", "A", (OSB,)),
     Country("AU", "Australia", "A"),
     Country("BR", "Brazil", "A"),
     Country("CA", "Canada", "A"),
-    Country("CL", "Chile", "A", (ORB,)),
-    Country("CO", "Colombia", "A", (ORB,)),
+    Country("CL", "Chile", "A", (OSB,)),
+    Country("CO", "Colombia", "A", (OSB,)),
     Country("IN", "India", "A"),
     Country("KR", "South Korea", "A"),
     Country("MX", "Mexico", "A"),
     Country("NZ", "New Zealand", "A"),
-    Country("PE", "Peru", "A", (ORB,)),
+    Country("PE", "Peru", "A", (OSB,)),
     Country("PH", "Philippines", "A"),
     Country("SG", "Singapore", "A"),
     Country("TH", "Thailand", "A"),
@@ -118,7 +118,7 @@ def served_by(code: str, source: str) -> Country:
     """The country, refused when the chosen catalogue source does not serve it."""
     found = country(code)
     if source not in found.sources:
-        label = "Dataplus" if source == DATAPLUS else "ORB"
+        label = "Dataplus" if source == DATAPLUS else "OSB"
         raise CatalogueError(
             f"{found.name} ({found.code}) is not served by the {label} catalogue. "
             "Choose another source in Settings."
@@ -208,6 +208,10 @@ class Channel:
     name: str
     playback_url: str
     extra: list[str]
+    # Whether the source says the channel is protected; None when the source does not say
+    # (Dataplus). The system is e.g. `widevine`.
+    drm: bool | None = None
+    drm_system: str = ""
 
     @property
     def analysable(self) -> bool:
@@ -222,6 +226,8 @@ class Channel:
             "playback_url": self.playback_url,
             "analysable": self.analysable,
             "extra": self.extra,
+            "drm": self.drm,
+            "drm_system": self.drm_system,
         }
 
 

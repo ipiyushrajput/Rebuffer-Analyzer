@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -442,24 +442,36 @@ class Settings(BaseSettings):
     cascada_row_limit_margin: int = 600
     cascada_timeout_s: float = 60.0
 
-    # The channel catalogue. `dataplus` or `orb`; the value stored in Settings → Catalogue
-    # outranks this one (`app/tvplus/sources.py`). ORB is read with a short-lived atoken that
+    # The channel catalogue. `dataplus` or `osb`; the value stored in Settings → Catalogue
+    # outranks this one (`app/tvplus/sources.py`). OSB is read with a short-lived atoken that
     # the token service issues against a service key: the key is a credential and belongs in
-    # `backend/.env` only, never in git. The device values are the fixed ones the providers
-    # endpoint expects from a server-side caller, not secrets.
-    rba_catalogue_source: str = "orb"
-    rba_orb_token_url: str = "https://sas-token.samsungqbe.com/sas/dummy/atoken"
-    rba_orb_service_id: str = "sms"
-    rba_orb_service_key: str = ""
-    rba_orb_token_expiry_minutes: int = 30
-    rba_orb_us_url: str = "https://osb-ussvc-v2.samsungqbe.com/ontv/connected/channel/v2/providers"
-    rba_orb_eu_url: str = "https://osb-eusvc-v2.samsungqbe.com/ontv/connected/channel/v2/providers"
-    rba_orb_model: str = "18_KANTM2"
-    rba_orb_caller: str = "slive-provider-daemon"
-    rba_orb_duid: str = "1234"
-    rba_orb_guid: str = "GK123456"
-    rba_orb_smarttvclient: str = "abc"
-    rba_orb_timeout_s: float = 30.0
+    # `backend/.env` only, never in git. The device values are the fixed ones the content-list
+    # endpoint expects from a server-side caller, not secrets. `orb` is read as `osb`, the
+    # name an earlier build mistakenly used.
+    rba_catalogue_source: str = "osb"
+    rba_osb_token_url: str = "https://sas-token.samsungqbe.com/sas/dummy/atoken"
+    rba_osb_service_id: str = "sms"
+    # RBA_ORB_SERVICE_KEY is the name an earlier build read; a .env still carrying it works.
+    rba_osb_service_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("rba_osb_service_key", "rba_orb_service_key"),
+    )
+    rba_osb_token_expiry_minutes: int = 30
+    # The content list names the schedule zips; the latest one holds every channel. New keys
+    # on purpose: an older .env pins RBA_ORB_US_URL / RBA_ORB_EU_URL to the retired endpoint.
+    rba_osb_us_content_url: str = (
+        "https://osb-ussvc-v2.samsungqbe.com/ontv/connected/channel/v2/all_content_list"
+    )
+    rba_osb_eu_content_url: str = (
+        "https://osb-eusvc-v2.samsungqbe.com/ontv/connected/channel/v2/all_content_list"
+    )
+    rba_osb_caller: str = "slive-provider-daemon"
+    rba_osb_duid: str = "1234"
+    rba_osb_smarttvclient: str = "abc"
+    rba_osb_cache_control: str = "true"
+    rba_osb_timeout_s: float = 30.0
+    # The largest schedule JSON a zip may unpack to; a bigger member is refused unread.
+    rba_osb_schedule_max_bytes: int = 200 * 1024 * 1024
 
     # DRM. The CPIX credentials are a filesystem path or an HTTPS URL, never key material:
     # `.env.example` carries the names with empty values, and an operator sets them either

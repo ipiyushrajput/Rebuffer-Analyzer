@@ -1,4 +1,4 @@
-"""Which channel catalogue the analyzer reads, Dataplus or ORB, in one place.
+"""Which channel catalogue the analyzer reads, Dataplus or OSB, in one place.
 
 The All channels tab, the CASCADA country scan and the automated batch (through the scan) all
 read the catalogue through this module, so the choice made in Settings applies to every one of
@@ -8,9 +8,14 @@ The choice is the `catalogue_source` preference, read from the settings table on
 so a change made on one instance is in force on all of them; `RBA_CATALOGUE_SOURCE` is the
 default before anyone has chosen.
 
-Dataplus is read exactly as it always was: one request per page, PRD or STG. ORB answers a
+Dataplus is read exactly as it always was: one request per page, PRD or STG. OSB answers a
 country's whole list at once, so it is fetched once, kept for a few minutes, and sliced into
 the same pages the tab already walks.
+
+A search (service id or name) and the DRM filter apply to the whole list before it is paged,
+so a match on the last page is found from the first. OSB filters its cached list. Dataplus
+walks every page once for a search, keeps the walk for a few minutes, and pages the matches;
+it reports no DRM, so the DRM filter is refused for it.
 """
 
 from __future__ import annotations
@@ -22,20 +27,30 @@ from dataclasses import dataclass
 from app.config import get_settings
 from app.net.fetcher import Fetcher
 from app.tvplus import catalogue as cat
-from app.tvplus import orb
+from app.tvplus import osb
 
 logger = logging.getLogger(__name__)
 
-SOURCES = (cat.ORB, cat.DATAPLUS)
-LABELS = {cat.ORB: "ORB", cat.DATAPLUS: "Dataplus"}
+SOURCES = (cat.OSB, cat.DATAPLUS)
+LABELS = {cat.OSB: "OSB", cat.DATAPLUS: "Dataplus"}
+# The name an earlier build gave OSB; a stored preference or a .env value still saying it
+# means OSB.
+LEGACY = {"orb": cat.OSB}
+
+
+def normalise(source: str) -> str:
+    value = source.strip().lower()
+    return LEGACY.get(value, value)
+
+
 PREFERENCES_KEY = "preferences"
 PREFERENCE = "catalogue_source"
 
 DATAPLUS_TIMEOUT_S = 20.0
 # Dataplus pages a country; this bounds a listing that never reports its last page.
 DATAPLUS_MAX_PAGES = 100
-# How long one ORB read serves later pages of the same country.
-ORB_CACHE_S = 300.0
+# How long one OSB read serves later pages of the same country.
+OSB_CACHE_S = 300.0
 
 
 class CatalogueUnavailable(Exception):
@@ -46,12 +61,12 @@ class CatalogueUnavailable(Exception):
 
 
 def label(source: str) -> str:
-    return LABELS.get(source, source)
+    return LABELS.get(normalise(source), source)
 
 
 def default_source() -> str:
-    configured = get_settings().rba_catalogue_source.strip().lower()
-    return configured if configured in SOURCES else cat.ORB
+    configured = normalise(get_settings().rba_catalogue_source)
+    return configured if configured in SOURCES else cat.OSB
 
 
 async def active_source() -> str:
@@ -62,7 +77,7 @@ async def active_source() -> str:
     try:
         async with db_session.session_scope() as session:
             row = await session.get(SettingRow, PREFERENCES_KEY)
-        stored = str((row.value or {}).get(PREFERENCE) or "").lower() if row is not None else ""
+        stored = normalise(str((row.value or {}).get(PREFERENCE) or "")) if row is not None else ""
         if stored in SOURCES:
             return stored
     except Exception as exc:
@@ -76,11 +91,11 @@ def countries(source: str) -> list[cat.Country]:
 
 
 def environments(source: str) -> list[str]:
-    """Dataplus reads PRD or STG; ORB has one catalogue and no environment to choose."""
+    """Dataplus reads PRD or STG; OSB has one catalogue and no environment to choose."""
     return list(cat.ENVIRONMENTS) if source == cat.DATAPLUS else []
 
 
-# -- ORB, read once and paged locally --------------------------------------------
+# -- OSB, read once and paged locally --------------------------------------------
 
 
 @dataclass(slots=True)
@@ -91,57 +106,131 @@ class _Listing:
     at: float
 
 
-_orb_cache: dict[str, _Listing] = {}
+_osb_cache: dict[str, _Listing] = {}
 
 
 def clear_cache() -> None:
-    _orb_cache.clear()
+    _osb_cache.clear()
+    _dataplus_walks.clear()
 
 
-async def _orb_listing(code: str, *, fresh: bool) -> _Listing:
-    country = cat.served_by(code, cat.ORB)
-    cached = _orb_cache.get(country.code)
-    if not fresh and cached is not None and time.monotonic() - cached.at < ORB_CACHE_S:
+async def _osb_listing(code: str, *, fresh: bool) -> _Listing:
+    country = cat.served_by(code, cat.OSB)
+    cached = _osb_cache.get(country.code)
+    if not fresh and cached is not None and time.monotonic() - cached.at < OSB_CACHE_S:
         return cached
     try:
-        found, skipped, url = await orb.fetch_channels(country.code)
-    except orb.OrbError as exc:
+        found, skipped, url = await osb.fetch_channels(country.code)
+    except osb.OsbError as exc:
         raise CatalogueUnavailable(str(exc)) from exc
     channels, duplicates = cat.dedupe(found)
     listing = _Listing(
         channels=channels, skipped=skipped + duplicates, url=url, at=time.monotonic()
     )
-    _orb_cache[country.code] = listing
+    _osb_cache[country.code] = listing
     return listing
 
 
 # -- what the callers use ------------------------------------------------------------
 
 
-async def channel_page(
-    code: str, *, environment: str, page: int, today: str, source: str
+DRM_FILTERS = ("all", "yes", "no")
+
+
+def matches(channel: cat.Channel, query: str, drm: str) -> bool:
+    """Whether a channel answers a search (service id or name, any case) and the DRM filter."""
+    needle = query.strip().lower()
+    if needle and needle not in channel.service_id.lower() and needle not in channel.name.lower():
+        return False
+    if drm == "yes":
+        return channel.drm is True
+    if drm == "no":
+        return channel.drm is False
+    return True
+
+
+def _paged(
+    channels: list[cat.Channel], *, page: int, url: str, today: str, skipped: int
 ) -> cat.Page:
-    """One page of a country's channels from the chosen source."""
+    size = cat.PAGE_SIZE
+    total = len(channels)
+    total_pages = max(1, -(-total // size))
+    return cat.Page(
+        channels=channels[(page - 1) * size : page * size],
+        page=page,
+        page_size=size,
+        total=total,
+        total_pages=total_pages,
+        has_next=page < total_pages,
+        url=url,
+        today=today,
+        duplicates_removed=skipped,
+    )
+
+
+# A Dataplus search walks every page; the walk serves the pages of its matches for a while.
+_dataplus_walks: dict[tuple[str, str, str], _Listing] = {}
+
+
+async def _dataplus_walk(code: str, environment: str, today: str, *, fresh: bool) -> _Listing:
+    key = (code.upper(), environment.upper(), today)
+    cached = _dataplus_walks.get(key)
+    if not fresh and cached is not None and time.monotonic() - cached.at < OSB_CACHE_S:
+        return cached
+    channels: list[cat.Channel] = []
+    url = ""
+    duplicates = 0
+    for number in range(1, DATAPLUS_MAX_PAGES + 1):
+        parsed = await _dataplus_page(code, environment=environment, page=number, today=today)
+        url = url or parsed.url
+        duplicates += parsed.duplicates_removed
+        channels.extend(parsed.channels)
+        if not parsed.has_next:
+            break
+    walk = _Listing(channels=channels, skipped=duplicates, url=url, at=time.monotonic())
+    _dataplus_walks[key] = walk
+    return walk
+
+
+async def channel_page(
+    code: str,
+    *,
+    environment: str,
+    page: int,
+    today: str,
+    source: str,
+    query: str = "",
+    drm: str = "all",
+    refresh: bool = False,
+) -> cat.Page:
+    """One page of a country's channels from the chosen source, searched and filtered first.
+
+    `refresh` reads the source afresh (the Search button); paging, a search and the DRM filter
+    reuse the last read, so the pages of one search are slices of the same list.
+    """
     if page < 1:
         raise cat.CatalogueError(f"Page {page} is below the first page.")
-    if source == cat.ORB:
-        # The first page of a search reads ORB afresh; later pages reuse that read, so the
-        # pages of one search are slices of the same list.
-        listing = await _orb_listing(code, fresh=page == 1)
-        size = cat.PAGE_SIZE
-        total = len(listing.channels)
-        total_pages = max(1, -(-total // size))
-        return cat.Page(
-            channels=listing.channels[(page - 1) * size : page * size],
-            page=page,
-            page_size=size,
-            total=total,
-            total_pages=total_pages,
-            has_next=page < total_pages,
-            url=listing.url,
-            today=today,
-            duplicates_removed=listing.skipped,
+    if drm not in DRM_FILTERS:
+        raise cat.CatalogueError(f"drm is one of {', '.join(DRM_FILTERS)}, not {drm!r}.")
+    if source == cat.OSB:
+        listing = await _osb_listing(code, fresh=refresh)
+        chosen = [c for c in listing.channels if matches(c, query, drm)]
+        return _paged(
+            chosen, page=page, url=listing.url, today=today, skipped=listing.skipped
         )
+
+    if drm != "all":
+        raise cat.CatalogueError(
+            "The Dataplus catalogue does not report DRM; the DRM filter needs OSB."
+        )
+    if query.strip():
+        walk = await _dataplus_walk(code, environment, today, fresh=refresh and page == 1)
+        chosen = [c for c in walk.channels if matches(c, query, drm)]
+        return _paged(chosen, page=page, url=walk.url, today=today, skipped=walk.skipped)
+    return await _dataplus_page(code, environment=environment, page=page, today=today)
+
+
+async def _dataplus_page(code: str, *, environment: str, page: int, today: str) -> cat.Page:
 
     url = cat.build_url(code=code, environment=environment, page=page, today=today)
     settings = get_settings()
@@ -170,8 +259,8 @@ async def country_channels(
     code: str, *, source: str, environment: str = "PRD"
 ) -> list[cat.Channel]:
     """Every channel the chosen source lists for one country, across every page."""
-    if source == cat.ORB:
-        return list((await _orb_listing(code, fresh=True)).channels)
+    if source == cat.OSB:
+        return list((await _osb_listing(code, fresh=True)).channels)
 
     stamp = cat.today_stamp()
     channels: list[cat.Channel] = []

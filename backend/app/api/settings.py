@@ -96,7 +96,12 @@ async def _load_preferences() -> dict[str, Any]:
         async with db_session.session_scope() as session:
             row = await session.get(SettingRow, PREFERENCES_KEY)
             if row is not None:
-                return {**DEFAULT_PREFERENCES, **row.value}
+                stored = {**DEFAULT_PREFERENCES, **row.value}
+                # A preference stored by an earlier build may still say `orb`.
+                stored["catalogue_source"] = sources.normalise(
+                    str(stored.get("catalogue_source") or "")
+                )
+                return stored
     except Exception as exc:
         logger.warning("stored preferences could not be loaded: %s", db_session.describe_error(exc))
     settings = get_settings()
@@ -122,14 +127,14 @@ async def read_settings() -> dict[str, Any]:
 def _catalogue_sources() -> list[dict[str, Any]]:
     """Each catalogue the backend can read, and whether it is ready to be read.
 
-    ORB needs a service key from `backend/.env`; the page is told whether it is set, never
+    OSB needs a service key from `backend/.env`; the page is told whether it is set, never
     what it is.
     """
     return [
         {
             "id": source,
             "label": sources.label(source),
-            "configured": source != cat.ORB or bool(get_settings().rba_orb_service_key.strip()),
+            "configured": source != cat.OSB or bool(get_settings().rba_osb_service_key.strip()),
             "countries": [c.code for c in sources.countries(source)],
         }
         for source in sources.SOURCES
@@ -166,11 +171,14 @@ async def write_settings(payload: dict[str, Any]) -> dict[str, Any]:
     preferences = await _load_preferences()
     if "preferences" in payload:
         chosen = payload["preferences"].get("catalogue_source")
-        if chosen is not None and chosen not in sources.SOURCES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"catalogue_source must be one of {', '.join(sources.SOURCES)}.",
-            )
+        if chosen is not None:
+            chosen = sources.normalise(str(chosen))
+            if chosen not in sources.SOURCES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"catalogue_source must be one of {', '.join(sources.SOURCES)}.",
+                )
+            payload["preferences"]["catalogue_source"] = chosen
         preferences = {**preferences, **payload["preferences"]}
         await _store(PREFERENCES_KEY, preferences)
         # In force immediately, not at the next restart: an operator who changes the profile

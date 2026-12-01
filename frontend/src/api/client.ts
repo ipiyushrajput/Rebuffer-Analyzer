@@ -193,14 +193,14 @@ export interface CatalogueCountry {
   code: string
   name: string
   group: string
-  /** The catalogue sources that serve it: 'orb', 'dataplus'. */
+  /** The catalogue sources that serve it: 'osb', 'dataplus'. */
   sources: string[]
 }
 
 /** Which catalogue the backend reads, chosen in Settings. */
-export type CatalogueSource = 'orb' | 'dataplus'
+export type CatalogueSource = 'osb' | 'dataplus'
 
-/** The countries the chosen catalogue serves. ORB has no environments to choose from. */
+/** The countries the chosen catalogue serves. OSB has no environments to choose from. */
 export interface CatalogueCountries {
   source: CatalogueSource
   source_label: string
@@ -213,7 +213,7 @@ export interface CatalogueCountries {
 export interface CatalogueSourceOption {
   id: CatalogueSource
   label: string
-  /** False for ORB when the service key is not set on the server. */
+  /** False for OSB when the service key is not set on the server. */
   configured: boolean
   countries: string[]
 }
@@ -229,6 +229,39 @@ export interface CatalogueChannel {
   /** False when there is no playback URL, so there is nothing to analyse. */
   analysable: boolean
   extra: string[]
+  /** Whether the channel is protected; null when the catalogue does not say (Dataplus). */
+  drm: boolean | null
+  /** The DRM system, e.g. widevine; empty for a clear channel. */
+  drm_system: string
+}
+
+/** all, DRM channels only, or clear channels only. */
+export type DrmFilter = 'all' | 'yes' | 'no'
+
+export interface CatalogueQuery {
+  country: string
+  env: string
+  page: number
+  today?: string
+  /** Service id or channel name, matched across every page. */
+  q?: string
+  drm?: DrmFilter
+  /** Read the catalogue afresh: the Search button. Paging and searching reuse the last read. */
+  refresh?: boolean
+}
+
+/** The query string for one page of the catalogue. */
+export function catalogueQuery(params: CatalogueQuery): string {
+  const query = new URLSearchParams({
+    country: params.country,
+    env: params.env,
+    page: String(params.page),
+  })
+  if (params.today) query.set('today', params.today)
+  if (params.q?.trim()) query.set('q', params.q.trim())
+  if (params.drm && params.drm !== 'all') query.set('drm', params.drm)
+  if (params.refresh) query.set('refresh', 'true')
+  return query.toString()
 }
 
 export interface CataloguePage {
@@ -242,10 +275,15 @@ export interface CataloguePage {
   url: string
   today: string
   country: CatalogueCountry
-  /** PRD or STG for Dataplus; empty for ORB. */
+  /** PRD or STG for Dataplus; empty for OSB. */
   environment: string
   source: CatalogueSource
   source_label: string
+  /** The search this page answers, across every page; empty for none. */
+  query: string
+  drm_filter: DrmFilter
+  /** False for Dataplus, which says nothing about DRM. */
+  reports_drm: boolean
 }
 
 // --- CASCADA: the field rebuffering metric -----------------------------------
@@ -555,12 +593,8 @@ export const endpoints = {
 
   catalogueCountries: () =>
     api.get<CatalogueCountries>('/catalogue/countries'),
-  catalogueChannels: (params: { country: string; env: string; page: number; today?: string }) =>
-    api.get<CataloguePage>(
-      `/catalogue/channels?country=${encodeURIComponent(params.country)}` +
-        `&env=${encodeURIComponent(params.env)}&page=${params.page}` +
-        (params.today ? `&today=${encodeURIComponent(params.today)}` : ''),
-    ),
+  catalogueChannels: (params: CatalogueQuery) =>
+    api.get<CataloguePage>(`/catalogue/channels?${catalogueQuery(params)}`),
 
   cascadaSession: () => api.get<CascadaSessionState>('/cascada/session'),
   saveCascadaSession: (body: { cookie_header?: string; sessionid?: string; csrftoken?: string }) =>

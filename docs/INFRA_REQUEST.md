@@ -190,8 +190,9 @@ Also attach `AmazonSSMManagedInstanceCore` (administration) and `CloudWatchAgent
 | Any HTTPS/HTTP host | The channels' origins, CDNs and ad servers (a channel can be on any CDN) |
 | The environment's SMS host (`dev-sridce.samsungcloud.tv`, `stg-sridce.samsungcloud.tv` or `sridtvplus-sms.samsungcloud.tv`) | The login check, `POST /sms/v1/auth/isAuthenticated`, once per signed-in user per token lifetime |
 | `cascada.samsungcloud.tv` | Field rebuffering metrics |
-| `sas-token.samsungqbe.com`, `osb-ussvc-v2.samsungqbe.com`, `osb-eusvc-v2.samsungqbe.com` | ORB channel catalogue (token, then the providers list) |
-| `tvp-prd-us.samsungdataplus.net` | Dataplus channel catalogue, when chosen instead of ORB; it accepts allowlisted source IPs only |
+| `sas-token.samsungqbe.com`, `osb-ussvc-v2.samsungqbe.com`, `osb-eusvc-v2.samsungqbe.com` | OSB channel catalogue (token, then the content list) |
+| The schedule zip hosts the content list names, e.g. `tvpnlinupepgpeu.samsungcloud.tv` (EU) and its US counterpart | OSB channel catalogue: the latest schedule zip, which holds every channel |
+| `tvp-prd-us.samsungdataplus.net` | Dataplus channel catalogue, when chosen instead of OSB; it accepts allowlisted source IPs only |
 | KeyOS CPIX endpoint, Widevine licence server | Protected channels |
 | S3 (gateway VPC endpoint recommended) | Storage |
 | PyPI, the npm registry, and Playwright's browser download host (`playwright install chromium`) | Installation and upgrades only |
