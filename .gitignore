@@ -52,3 +52,4 @@ backend/tests/fixtures/_generated/
 # Frontend build tooling
 frontend/node_modules/
 frontend/dist/
+qa/out/
