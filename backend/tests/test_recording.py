@@ -263,8 +263,14 @@ async def test_evidence_of_a_run_no_longer_in_memory_is_built_from_the_database(
 ) -> None:
     from app.api import reports as reports_api
     from app.api.schemas import JobOptionsIn
+    from app.config import get_settings
     from app.jobs.manager import job_manager
 
+    # No archive filed at the end, as for a run from before storage existed: the evidence is
+    # built from the database.
+    settings = get_settings()
+    archive, auto = settings.rba_archive_artifacts, settings.rba_auto_reports
+    settings.rba_archive_artifacts = settings.rba_auto_reports = False
     url = build_simple_channel(origin, variant_count=1, segment_count=6)
     origin.remove("low-seg2.ts")
     await job_manager.start()
@@ -276,6 +282,8 @@ async def test_evidence_of_a_run_no_longer_in_memory_is_built_from_the_database(
     )
     assert handle.task is not None
     await handle.task
+    await job_manager.drain_archives()
+    settings.rba_archive_artifacts, settings.rba_auto_reports = archive, auto
     try:
         job_manager.jobs.pop(handle.id)  # as after a restart
         response = await reports_api.evidence_bundle(handle.id)

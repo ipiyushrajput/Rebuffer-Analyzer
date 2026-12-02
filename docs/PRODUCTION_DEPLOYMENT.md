@@ -43,7 +43,7 @@ developers is in [`SETUP.md`](SETUP.md).
 |---|---|
 | **MySQL** | Jobs and job leases, findings, incidents, samples, the playlist poll log, settings, report index rows. |
 | **S3** | Report files (`RBA_REPORT_STORAGE=storage`), recordings, and each finished run's `network-log.zip` and `evidence.zip`, one folder per channel. |
-| **CloudFront** | Every download. The backend answers a download link with a redirect to a signed CloudFront URL. |
+| **CloudFront** | Optional, and off by default. Downloads are read from S3 by the backend with its IAM role and streamed through the ALB, so the browser never sees a bucket or CDN address. `RBA_CDN_DOWNLOADS=true` switches downloads to a redirect to a signed CloudFront URL instead. |
 | **Instance disk** | Only a recording *while its run is writing it*. It moves to S3 when the run ends. |
 
 ### 1.1 How files are laid out in S3
@@ -156,9 +156,13 @@ layout.
 - Private: Block Public Access on all four settings.
 - Default encryption SSE-S3 (`AES256`). With SSE-KMS, add the KMS permissions in §4.4.
 - Versioning: optional, recommended for reports.
-- No CORS configuration needed: downloads are browser navigations to CloudFront.
+- No CORS configuration needed: the browser never talks to S3 or CloudFront; the backend does.
 
-### 4.2 CloudFront
+### 4.2 CloudFront (only with `RBA_CDN_DOWNLOADS=true`)
+
+Not needed by default: downloads are streamed by the backend from S3. Use CloudFront only if
+large downloads must stay off the ALB and showing the CDN's address to the browser is
+acceptable.
 
 - Origin: the bucket, with **Origin Access Control**. The bucket policy allows only this
   distribution.

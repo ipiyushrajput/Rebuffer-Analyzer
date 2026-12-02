@@ -99,6 +99,56 @@ async def _step(kind: str, run: Callable[[], Awaitable[int]]) -> int:
     return size
 
 
+# Runs whose reports and archives are being written right now. A download asked for in that
+# window is answered "being prepared" rather than building the same file a second time.
+_archiving: set[str] = set()
+
+
+def archiving(job_id: str) -> bool:
+    return job_id in _archiving
+
+
+async def file_reports(handle: Any) -> int:
+    """File the HTML and PDF report of a finished realtime or aging run, unless it has them.
+
+    A report is rendered from the run's result, which only the process that ran it holds, so
+    it is written when the run ends; the Reports tab is then where every run's files are.
+    """
+    from sqlalchemy import select
+
+    from app.db import session as db_session
+    from app.db.models import Report
+    from app.reports import service
+
+    if handle.type not in ("realtime", "aging") or handle.result is None:
+        return 0
+    if handle.parent_job_id:
+        return 0  # a bulk channel run belongs to its batch's report
+    async with db_session.session_scope() as session:
+        have = set(
+            (
+                await session.execute(select(Report.format).where(Report.job_id == handle.id))
+            ).scalars()
+        )
+    if {"html", "pdf"} <= have:
+        return 0
+    generated = await service.generate(handle, fmt="pdf" if "pdf" not in have else "html")
+    return sum(int(r.get("size_bytes") or 0) for r in generated.get("generated", []))
+
+
+async def finish_run(handle: Any) -> dict[str, int]:
+    """Everything a finished run leaves for the Reports tab: reports, then archives."""
+    _archiving.add(handle.id)
+    try:
+        written: dict[str, int] = {}
+        if get_settings().rba_auto_reports:
+            written["reports"] = await _step("reports", lambda: file_reports(handle))
+        written.update(await archive_run(handle))
+        return written
+    finally:
+        _archiving.discard(handle.id)
+
+
 async def archive_run(handle: Any) -> dict[str, int]:
     """Write a finished run's archives into its storage folder. Never raises."""
     settings = get_settings()
@@ -235,9 +285,34 @@ def prepare_network_log(job_id: str) -> None:
         task.add_done_callback(functools.partial(_prepared, job_id))
 
 
+async def store_recording(job_id: str) -> int:
+    """Move a finished run's recording left on this host into its storage folder."""
+    from app.db import session as db_session
+    from app.db.models import Job as JobRow
+
+    prefix = await runs.prefix_for(job_id)
+    async with db_session.session_scope() as session:
+        row = await session.get(JobRow, job_id)
+    return await archive_recording(job_id, prefix, row.channel_name if row is not None else None)
+
+
+def prepare_recording(job_id: str) -> None:
+    """Start moving the recording into storage in the background, once."""
+    key = f"recording:{job_id}"
+    task = _preparing.get(key)
+    if task is None or task.done():
+        task = asyncio.ensure_future(store_recording(job_id))
+        _preparing[key] = task
+        task.add_done_callback(functools.partial(_prepared, key))
+
+
 def preparing(job_id: str) -> bool:
     task = _preparing.get(job_id)
     return task is not None and not task.done()
+
+
+def recording_preparing(job_id: str) -> bool:
+    return preparing(f"recording:{job_id}")
 
 
 async def find(job_id: str, name: str) -> str | None:
@@ -260,9 +335,14 @@ async def find(job_id: str, name: str) -> str | None:
 
 
 def stored_response(key: str, *, media_type: str, filename: str) -> Response:
-    """Answer a download from storage: a CloudFront URL when there is one, else a stream."""
+    """Answer a download from storage, streamed by this server.
+
+    The bytes are read from storage (S3 with the instance's role, or local disk) and passed on,
+    so the browser sees only this deployment's address. A redirect to CloudFront happens only
+    when `RBA_CDN_DOWNLOADS` is on, because it shows the browser the CDN's address.
+    """
     storage = get_storage()
-    url = storage.download_url(key)
+    url = storage.download_url(key) if get_settings().rba_cdn_downloads else None
     if url:
         # 307 keeps the method; the browser follows it straight to the CDN.
         return RedirectResponse(url, status_code=307)

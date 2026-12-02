@@ -1,8 +1,18 @@
-/** Reports tab: every report generated, searchable, openable in place and re-downloadable. */
+/**
+ * Reports tab: every analysed run, searchable, openable in place, and the one place its files
+ * are downloaded.
+ *
+ * A run files its HTML and PDF report when it ends; its evidence, network log and recording
+ * are written to storage at the same time. The library lists one row per run, and opening it
+ * offers every file the run has: Download HTML, PDF, Evidences, Network log and, when the run
+ * was recorded, Recordings. Each comes through this server — the page never holds a storage
+ * or CDN address.
+ */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { api, endpoints } from '../api/client'
+import { api, endpoints, type JobDownloads } from '../api/client'
+import { DownloadLink } from '../components/DownloadLink'
 import { PageBody, PageHeader } from '../components/layout/PageHeader'
 import {
   Card,
@@ -34,6 +44,39 @@ interface ReportRow {
   exists: boolean
 }
 
+/** One analysed run and every report file it filed (HTML, PDF, or a batch's archive). */
+interface RunRow {
+  job_id: string
+  /** The report shown when the run is opened: the HTML one when there is one. */
+  primary: ReportRow
+  reports: ReportRow[]
+  formats: string[]
+  size_bytes: number
+}
+
+/** Reports grouped by run, newest run first, keeping the server's order. */
+export function groupRuns(reports: ReportRow[]): RunRow[] {
+  const runs = new Map<string, RunRow>()
+  for (const report of reports) {
+    const run = runs.get(report.job_id)
+    if (!run) {
+      runs.set(report.job_id, {
+        job_id: report.job_id,
+        primary: report,
+        reports: [report],
+        formats: [report.format],
+        size_bytes: report.size_bytes,
+      })
+      continue
+    }
+    run.reports.push(report)
+    if (!run.formats.includes(report.format)) run.formats.push(report.format)
+    run.size_bytes += report.size_bytes
+    if (report.format === 'html' && run.primary.format !== 'html') run.primary = report
+  }
+  return [...runs.values()]
+}
+
 const VERDICTS = [
   'REBUFFERING — STREAM DEFECT',
   'REBUFFERING RISK — STREAM DEFECT',
@@ -52,7 +95,8 @@ export function ReportsTab() {
   const [owner, setOwner] = useState('')
   const [verdict, setVerdict] = useState('')
   const [since, setSince] = useState('')
-  const [open, setOpen] = useState<ReportRow | null>(null)
+  const [openRun, setOpen] = useState<RunRow | null>(null)
+  const open = openRun?.primary ?? null
   const queryClient = useQueryClient()
 
   const query = useMemo(() => {
@@ -72,16 +116,23 @@ export function ReportsTab() {
   })
 
   const remove = useMutation({
-    mutationFn: (id: number) => endpoints.deleteReport(id),
+    // A run's row stands for all its files, so deleting it deletes each of them.
+    mutationFn: async (ids: number[]) => {
+      for (const id of ids) await endpoints.deleteReport(id)
+    },
     onSuccess: () => {
       setOpen(null)
       void queryClient.invalidateQueries({ queryKey: ['reports'] })
     },
   })
 
-  const reports = (reportsQuery.data?.reports ?? []) as unknown as ReportRow[]
+  const reports = useMemo(
+    () => (reportsQuery.data?.reports ?? []) as unknown as ReportRow[],
+    [reportsQuery.data],
+  )
   // The filters run on the server; a new filter starts on its first page.
-  const paged = usePaged(reports, query)
+  const runs = useMemo(() => groupRuns(reports), [reports])
+  const paged = usePaged(runs, query)
 
   const defects = reports.filter(
     (report) => report.verdict_status && report.verdict_status !== 'NO STREAM-SIDE DEFECT',
@@ -93,7 +144,7 @@ export function ReportsTab() {
     : null
 
   /* --- one report ------------------------------------------------------------ */
-  if (open) {
+  if (open && openRun) {
     const href = api.url(open.url.replace('/api', ''))
     /* The panel renders the document itself, so it asks for the inline disposition. */
     const inlineHref = `${href}?inline=1`
@@ -107,13 +158,11 @@ export function ReportsTab() {
           status={<span className={verdictChip(open.verdict_status)}>{open.verdict_status ?? 'No verdict'}</span>}
           actions={
             <>
-              <a className="btn-ghost btn-sm" href={inlineHref} target="_blank" rel="noreferrer">
-                Open in a new tab
-              </a>
-              <a className="btn-primary btn-sm" href={href} download>
-                <IconDownload size={14} />
-                Download
-              </a>
+              {open.format === 'html' && (
+                <a className="btn-ghost btn-sm" href={inlineHref} target="_blank" rel="noreferrer">
+                  Open in a new tab
+                </a>
+              )}
             </>
           }
         />
@@ -129,8 +178,8 @@ export function ReportsTab() {
               label="Responsible party"
               value={open.owner ? (OWNER_LABEL[open.owner] ?? open.owner) : '—'}
             />
-            <MetricTile label="Format" value={open.format.toUpperCase()} />
-            <MetricTile label="Size" value={bytes(open.size_bytes)} />
+            <MetricTile label="Format" value={openRun.formats.join(' · ').toUpperCase()} />
+            <MetricTile label="Size" value={bytes(openRun.size_bytes)} />
             <MetricTile label="Job type" value={open.job_type} />
             <MetricTile
               label="Job"
@@ -138,6 +187,8 @@ export function ReportsTab() {
               note={open.job_id}
             />
           </MetricRow>
+
+          <RunDownloads run={openRun} />
 
           <Card className="overflow-hidden">
             <CardHeader
@@ -167,7 +218,7 @@ export function ReportsTab() {
     <>
       <PageHeader
         title="Reports"
-        status={<span className="chip-neutral">{reports.length} stored</span>}
+        status={<span className="chip-neutral">{runs.length} runs</span>}
       />
 
       <PageBody>
@@ -276,7 +327,7 @@ export function ReportsTab() {
         <Card>
           <CardHeader
             title="Library"
-            actions={<span className="chip-neutral">{reports.length}</span>}
+            actions={<span className="chip-neutral">{runs.length}</span>}
           />
           {reports.length === 0 ? (
             <EmptyState title="No reports" />
@@ -306,12 +357,12 @@ export function ReportsTab() {
                     </tr>
                   </thead>
                   <tbody>
-                    {paged.rows.map((report) => (
-                      <tr key={report.id} className={cx(!report.exists && 'opacity-60')}>
+                    {paged.rows.map(({ primary: report, ...run }) => (
+                      <tr key={run.job_id} className={cx(!report.exists && 'opacity-60')}>
                         <td>
                           <button
                             type="button"
-                            onClick={() => setOpen(report)}
+                            onClick={() => setOpen({ primary: report, ...run })}
                             className="text-left text-body font-semibold text-ink hover:text-brand-600 hover:underline"
                           >
                             {report.channel_name ?? '—'}
@@ -334,9 +385,11 @@ export function ReportsTab() {
                         >
                           {report.risk_score ?? '—'}
                         </td>
-                        <td className="text-micro uppercase text-ink-muted">{report.format}</td>
+                        <td className="text-micro uppercase text-ink-muted">
+                          {run.formats.join(' · ')}
+                        </td>
                         <td className="font-mono text-micro tabular-nums text-ink-soft">
-                          {bytes(report.size_bytes)}
+                          {bytes(run.size_bytes)}
                         </td>
                         <td
                           className="font-mono text-micro text-ink-soft"
@@ -350,7 +403,7 @@ export function ReportsTab() {
                               <button
                                 type="button"
                                 className="btn-ghost btn-sm"
-                                onClick={() => setOpen(report)}
+                                onClick={() => setOpen({ primary: report, ...run })}
                               >
                                 Open
                               </button>
@@ -360,7 +413,7 @@ export function ReportsTab() {
                             <button
                               type="button"
                               className="btn-accent btn-sm"
-                              onClick={() => remove.mutate(report.id)}
+                              onClick={() => remove.mutate(run.reports.map((item) => item.id))}
                             >
                               Delete
                             </button>
@@ -386,5 +439,93 @@ export function ReportsTab() {
         </Card>
       </PageBody>
     </>
+  )
+}
+
+/**
+ * Everything a run offers to download. HTML and PDF are the reports it filed; evidence, the
+ * network log and the recording come from storage through this server, and a large one that
+ * is still being written answers "Preparing…" until it is ready.
+ */
+function RunDownloads({ run }: { run: RunRow }) {
+  const downloads = useQuery({
+    queryKey: ['job-downloads', run.job_id],
+    queryFn: () => endpoints.jobDownloads(run.job_id),
+    // Polls only while the run's files are still being written; see LIVE_POLL_MS.
+    refetchInterval: (query) =>
+      (query.state.data as JobDownloads | undefined)?.preparing ? 5000 : false,
+  })
+  const data = downloads.data
+  const isBatch = run.primary.job_type === 'bulk'
+  const href = (path: string | null | undefined) => (path ? api.url(path.replace('/api', '')) : '')
+  // A batch's own files (its summary and archive) are its reports; it has no evidence of its own.
+  const batchFiles = run.reports.filter((report) => !['html', 'pdf'].includes(report.format))
+
+  return (
+    <Card>
+      <CardHeader
+        title="Downloads"
+        subtitle={
+          data?.preparing
+            ? 'This run has just ended: its reports and files are being written.'
+            : 'Every file of this run, from this server.'
+        }
+      />
+      <div className="flex flex-wrap gap-2 px-5 pb-5">
+        {downloads.isError && (
+          <span className="text-small text-pink-600">The downloads could not be listed.</span>
+        )}
+        <ReportButton label="Download HTML" url={href(data?.html.url ?? fallback(run, 'html'))} />
+        <ReportButton label="Download PDF" url={href(data?.pdf.url ?? fallback(run, 'pdf'))} />
+        {batchFiles.map((report) => (
+          <ReportButton
+            key={report.id}
+            label={`Download ${report.format.toUpperCase()}`}
+            url={href(report.url)}
+          />
+        ))}
+        {!isBatch && data && (
+          <>
+            <DownloadLink className="btn-ghost btn-sm" href={href(data.evidence.url)}>
+              <IconDownload size={14} />
+              Download Evidences
+            </DownloadLink>
+            {data.network_log.available && (
+              <DownloadLink className="btn-ghost btn-sm" href={href(data.network_log.url)}>
+                <IconDownload size={14} />
+                Download Network log
+              </DownloadLink>
+            )}
+            {data.recording.available && (
+              <DownloadLink className="btn-ghost btn-sm" href={href(data.recording.url)}>
+                <IconDownload size={14} />
+                Download Recordings
+              </DownloadLink>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+function fallback(run: RunRow, format: string): string | null {
+  return run.reports.find((report) => report.format === format)?.url ?? null
+}
+
+function ReportButton({ label, url }: { label: string; url: string }) {
+  if (!url) {
+    return (
+      <span className="btn-ghost btn-sm pointer-events-none opacity-50" title="Not filed for this run">
+        <IconDownload size={14} />
+        {label}
+      </span>
+    )
+  }
+  return (
+    <a className="btn-primary btn-sm" href={url} download>
+      <IconDownload size={14} />
+      {label}
+    </a>
   )
 }

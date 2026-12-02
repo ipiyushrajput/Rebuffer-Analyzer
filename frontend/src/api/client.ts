@@ -264,6 +264,19 @@ export function catalogueQuery(params: CatalogueQuery): string {
   return query.toString()
 }
 
+/** A run's downloadable files; each URL is this server's, never a storage or CDN address. */
+export interface JobDownloads {
+  job_id: string
+  running: boolean
+  /** Reports and archives are written when a run ends; true while that is under way. */
+  preparing: boolean
+  html: { report_id: number | null; url: string | null }
+  pdf: { report_id: number | null; url: string | null }
+  evidence: { available: boolean; url: string }
+  network_log: { available: boolean; url: string }
+  recording: { available: boolean; url: string }
+}
+
 export interface CataloguePage {
   channels: CatalogueChannel[]
   page: number
@@ -650,6 +663,8 @@ export const endpoints = {
   batchLog: (id: string) => api.get<{ lines: BatchLogLine[] }>(`/batch/batches/${id}/log`),
   batchLogUrl: (id: string) => api.url(`/batch/batches/${id}/log?download=true`),
   /** Every playlist poll of a run as files, a HAR and a CSV. Read from the database. */
+  /** What a run offers to download, for the Reports tab's per-run menu. */
+  jobDownloads: (jobId: string) => api.get<JobDownloads>(`/jobs/${jobId}/downloads`),
   networkLogUrl: (jobId: string) => api.url(`/jobs/${jobId}/network-log.zip`),
   evidenceUrl: (jobId: string) => api.url(`/jobs/${jobId}/evidence.zip`),
   /** Every recorded rendition joined per clip, decrypted copies, and the clip's network log. */

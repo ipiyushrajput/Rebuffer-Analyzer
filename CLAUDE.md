@@ -295,6 +295,20 @@ frontend/src/
   while work runs (`LIVE_POLL_MS`, 10 s), health once an hour, and the preview player capped to
   its own size with a short buffer, since every byte it plays crosses the ALB through
   `/api/proxy`.
+- **A run's files are downloaded from the Reports tab, through this server, and nowhere else.**
+  A realtime or aging run files its HTML and PDF report when it ends (`artifacts.finish_run`,
+  `RBA_AUTO_REPORTS`), because a report renders only from the result the running process
+  holds; its evidence, network log and recording are filed to storage in the same background
+  step. The Reports library lists one row per run, and opening it offers Download HTML, PDF,
+  Evidences, Network log and Recordings (when recorded), from `GET /api/jobs/{id}/downloads`.
+  Analysed channels, Realtime and Aging offer no downloads. Every download is read from storage
+  and streamed by the backend (`artifacts.stored_response`): the browser never sees an S3 or
+  CloudFront address, and a redirect to CloudFront happens only with `RBA_CDN_DOWNLOADS=true`.
+  While a run's files are still being written (`artifacts.archiving`), a download answers 202
+  "being prepared"; a finished run's recording is never built inside a request — one left on
+  the host is moved to storage in the background — because joining every segment on the event
+  loop stalled the login check and nginx answered 503. Bulk analysis is hidden from users
+  (`BULK_ENABLED` in `src/lib/constants.ts`), CASCADA's hand-off to it included.
 - **Every form control has an id or a name, and ids are unique on the page.** Tabs stay mounted,
   so a component rendered in two tabs (`UrlForm` in Realtime and Aging) derives its ids from
   React `useId`; Chrome's autofill audit lists a duplicate id, a control with neither id nor
@@ -435,14 +449,16 @@ frontend/src/
   two backends: `local` (`RBA_STORAGE_DIR`, development) and `s3` (`RBA_S3_BUCKET`, the host's
   IAM role, never a key in `.env`). A run's folder is
   `channels/<slug>-<hash of the URL without query>/<day>/<job>/`, fixed on `jobs.storage_prefix`
-  when first used. When a run ends, `app/reports/artifacts.py` writes `archives/network-log.zip`,
+  when first used. When a run ends, `app/reports/artifacts.py` files its reports and writes
+  `archives/network-log.zip`,
   `archives/evidence.zip` (with the session's segment bytes, while they are still in memory)
   and `recording/<full|clips>/` there in the background, and the recording leaves the host.
   `RBA_REPORT_STORAGE=storage` puts report bytes there too, the row being the index. Every
   object carries a `retention` tag (`standard` 30 d, `pinned` 180 d, `keep`) that the bucket's
   lifecycle rules act on; local storage purges by the same classes. A download asks storage
   first and answers with a signed CloudFront URL (`RBA_CDN_*`) or a stream, and builds the
-  file on request only for a run still going or one archived before this existed. Deleting a
+  file on request only for a run still going or one archived before this existed. A download is
+  streamed by the server, never redirected to CloudFront unless `RBA_CDN_DOWNLOADS`. Deleting a
   run deletes its folder. Tests set `RBA_STORAGE_DIR` and `RBA_RECORDINGS_DIR` to a temporary
   directory in `conftest.py`; S3 is tested against moto, never AWS.
 - **Several instances share one database, and a job runs on exactly one.** `app/jobs/lease.py`:

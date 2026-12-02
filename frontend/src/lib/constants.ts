@@ -26,6 +26,12 @@ export function isTerminal(status: string | undefined | null): boolean {
 export const LIVE_POLL_MS = 10_000
 
 /**
+ * Bulk analysis is hidden from users for now: its tab leaves the rail and CASCADA Data offers no
+ * hand-off to it. The backend and the tab's code stay; turning this back on restores both.
+ */
+export const BULK_ENABLED = false
+
+/**
  * How often the rail re-reads /api/health: once an hour. The query also refetches when the
  * tab regains focus, so a badge is never an hour stale after a break.
  */

@@ -417,6 +417,13 @@ class Settings(BaseSettings):
     # A path to the CloudFront signing key (PEM) on this host, never the key itself.
     rba_cdn_private_key: str = ""
     rba_cdn_url_ttl_s: int = 3600
+    # Off: every download is read from storage and streamed by this server, so the browser only
+    # ever sees this deployment's own address and the CloudFront domain is never exposed. On:
+    # a download is answered with a redirect to a (signed) CloudFront URL, which keeps large
+    # files off the load balancer but shows the browser the CDN's address.
+    rba_cdn_downloads: bool = False
+    # A realtime or aging run files its HTML and PDF report in the Reports tab when it ends.
+    rba_auto_reports: bool = True
     # Write a finished run's network log, evidence and recording archives to storage, so a
     # download is a file in the bucket rather than an archive rebuilt on request.
     rba_archive_artifacts: bool = True

@@ -74,7 +74,8 @@ interface Search {
 interface Props {
   onAnalyse: (target: 'realtime' | 'aging', prefill: Omit<ChannelPrefill, 'token'>) => void
   /** Hands a file of channels to the Bulk analysis tab and switches to it. */
-  onBulk: (file: File) => void
+  /** Absent while Bulk analysis is hidden; the hand-off button is not shown then. */
+  onBulk?: (file: File) => void
 }
 
 function message(error: unknown): string {
@@ -230,7 +231,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
       )
       return
     }
-    onBulk(toFile(analysable, scanState.country))
+    onBulk?.(toFile(analysable, scanState.country))
     setHandoffNote(
       `${analysable.length} channel(s) sent to Bulk analysis` +
         (withoutUrl.length > 0
@@ -451,15 +452,17 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                       <IconDownload size={13} />
                       Report XLSX
                     </a>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      disabled={scanState.above_count === 0}
-                      onClick={sendToBulk}
-                    >
-                      <IconBulk size={13} />
-                      Bulk analyse rebuffering channels
-                    </button>
+                    {onBulk && (
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        disabled={scanState.above_count === 0}
+                        onClick={sendToBulk}
+                      >
+                        <IconBulk size={13} />
+                        Bulk analyse rebuffering channels
+                      </button>
+                    )}
                   </div>
 
                   {running && (

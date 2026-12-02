@@ -10,8 +10,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { api, endpoints, type AnalysedChannel, type ChannelReport } from '../api/client'
-import { DownloadLink } from '../components/DownloadLink'
+import { api, endpoints, type AnalysedChannel } from '../api/client'
 import { CompareRuns } from '../components/CompareRuns'
 import { FindingsList } from '../components/FindingCard'
 import { FindingSearch } from '../components/FindingSearch'
@@ -32,15 +31,9 @@ import {
   SeverityChip,
   cx,
 } from '../components/ui'
-import {
-  IconClose,
-  IconDownload,
-  IconFile,
-  IconSearch,
-  IconTrash,
-} from '../components/ui/icons'
+import { IconClose, IconSearch, IconTrash } from '../components/ui/icons'
 import { REBUFFER_RATIO_THRESHOLD_DEFAULT, type Severity } from '../lib/constants'
-import { bytes, duration, localDateTime, utcTitle } from '../lib/format'
+import { duration, localDateTime, utcTitle } from '../lib/format'
 import type { FindingData, VerdictData } from '../ws/messages'
 
 const STATUS_CHIP: Record<string, string> = {
@@ -54,29 +47,6 @@ function verdictChip(status: string | null | undefined): string {
   if (status === 'REBUFFERING RISK — STREAM DEFECT') return 'chip-violet'
   if (status) return 'chip-pink'
   return 'chip-neutral'
-}
-
-function ReportLinks({ reports }: { reports: ChannelReport[] }) {
-  if (reports.length === 0) {
-    return <span className="text-micro text-ink-faint">none</span>
-  }
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {reports.map((report) => (
-        <a
-          key={report.id}
-          className={cx('btn-ghost btn-sm', !report.exists && 'pointer-events-none opacity-50')}
-          href={`${api.url(report.url.replace('/api', ''))}?inline=1`}
-          target="_blank"
-          rel="noreferrer"
-          title={`${bytes(report.size_bytes)} · ${localDateTime(report.created_at)}`}
-        >
-          {report.format === 'pdf' ? <IconDownload size={13} /> : <IconFile size={13} />}
-          {report.format.toUpperCase()}
-        </a>
-      ))}
-    </div>
-  )
 }
 
 interface Props {
@@ -267,7 +237,6 @@ export function ChannelsTab({ thresholds, openId, onOpenChange }: Props) {
                       <th>Risk</th>
                       <th>Findings</th>
                       <th>Analysed</th>
-                      <th>Reports</th>
                       <th className="text-right">Actions</th>
                     </tr>
                   </thead>
@@ -375,9 +344,6 @@ function ChannelRow({
       <td className="font-mono text-micro tabular-nums text-ink-soft">{total || '—'}</td>
       <td className="font-mono text-micro text-ink-soft" title={utcTitle(channel.created_at)}>
         {localDateTime(channel.created_at)}
-      </td>
-      <td>
-        <ReportLinks reports={channel.reports} />
       </td>
       <td>
         <div className="flex justify-end gap-1.5">
@@ -527,21 +493,8 @@ function ChannelDetail({
             </>
           ) : (
             <>
-              <ReportLinks reports={reports} />
-              <DownloadLink className="btn-ghost btn-sm" href={endpoints.networkLogUrl(channelId)}>
-                <IconDownload size={13} />
-                Network log
-              </DownloadLink>
-              {data.recording?.available && (
-                <a
-                  className="btn-ghost btn-sm"
-                  href={endpoints.recordingUrl(channelId)}
-                  title={`${data.recording.segments} segment(s), ${bytes(data.recording.bytes ?? 0)}`}
-                >
-                  <IconDownload size={13} />
-                  {data.recording.mode === 'incidents' ? 'Clips' : 'Recording'}
-                </a>
-              )}
+              {/* Reports, evidence, the network log and the recording are downloaded from
+                  the Reports tab, the one place a run's files are offered. */}
               <button
                 type="button"
                 className="btn-ghost btn-sm"

@@ -352,6 +352,10 @@ async def test_the_api_serves_a_poll_with_its_previous_one_and_a_curl(
         at = await reports_api.job_poll_at(handle.id, variant=later["variant"], at=later["at"])
         assert at["seq"] == later["seq"]
 
+        # A finished run files its network log in storage; until then a download answers 202.
+        from app.jobs.manager import job_manager
+
+        await job_manager.drain_archives()
         response = await reports_api.network_log_archive(handle.id)
         body = b"".join([chunk async for chunk in response.body_iterator])  # type: ignore[misc]
         assert zipfile.ZipFile(io.BytesIO(body)).testzip() is None

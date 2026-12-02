@@ -370,7 +370,7 @@ class JobManager:
     def _archive(self, handle: JobHandle) -> None:
         from app.reports import artifacts
 
-        task = asyncio.create_task(artifacts.archive_run(handle), name=f"rba:archive:{handle.id}")
+        task = asyncio.create_task(artifacts.finish_run(handle), name=f"rba:archive:{handle.id}")
         self._archive_tasks.add(task)
         task.add_done_callback(self._archive_tasks.discard)
 

@@ -19,7 +19,7 @@ import { ChannelsTab } from './tabs/Channels'
 import { RealtimeTab } from './tabs/Realtime'
 import { ReportsTab } from './tabs/Reports'
 import { SettingsTab } from './tabs/Settings'
-import { HEALTH_POLL_MS } from './lib/constants'
+import { BULK_ENABLED, HEALTH_POLL_MS } from './lib/constants'
 import type { ChannelPrefill } from './lib/prefill'
 
 const DEGRADED_NOTE: Record<string, string> = {
@@ -141,7 +141,7 @@ export default function App() {
           <AllChannelsTab onAnalyse={sendToAnalysis} />
         </div>
         <div className={tab === 'cascada' ? '' : 'panel-hidden'}>
-          <CascadaDataTab onAnalyse={sendToAnalysis} onBulk={sendToBulk} />
+          <CascadaDataTab onAnalyse={sendToAnalysis} onBulk={BULK_ENABLED ? sendToBulk : undefined} />
         </div>
         <div className={tab === 'batch' ? '' : 'panel-hidden'}>
           <AutomatedBatchTab />
@@ -149,8 +149,8 @@ export default function App() {
         <div className={tab === 'aging' ? '' : 'panel-hidden'}>
           <AgingTab thresholds={thresholds} prefill={prefill.aging} />
         </div>
-        <div className={tab === 'bulk' ? '' : 'panel-hidden'}>
-          <BulkTab prefill={bulkPrefill} />
+        <div className={tab === 'bulk' && BULK_ENABLED ? '' : 'panel-hidden'}>
+          {BULK_ENABLED && <BulkTab prefill={bulkPrefill} />}
         </div>
         <div className={tab === 'reports' ? '' : 'panel-hidden'}>
           <ReportsTab />

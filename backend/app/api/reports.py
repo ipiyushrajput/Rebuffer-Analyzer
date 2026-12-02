@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.api.realtime import _interim
 from app.hls.locate import locate
@@ -173,20 +174,29 @@ async def remove_report(report_id: int) -> dict[str, bool]:
 
 
 @router.get("/jobs/{job_id}/evidence.zip")
-async def evidence_bundle(job_id: str) -> Response:
-    """The evidence archive, built in memory from the stored rows and streamed.
+async def evidence_bundle(job_id: str, check: Annotated[bool, Query()] = False) -> Response:
+    """The evidence archive: the copy the run filed in storage, streamed by this server.
 
-    A run still in memory includes the segment bytes its session held; one that is not (after
-    a restart, or long after it ended) is built from the database and the poll log alone.
+    While the run's files are still being written, the answer is 202 "being prepared". A run
+    archived before storage existed is built from the database and the poll log; one still in
+    memory includes the segment bytes its session held.
     """
     handle = job_manager.get(job_id)
     running = handle is not None and handle.status in ("RUNNING", "PENDING")
     if not running:
         key = await artifacts.find(job_id, artifacts.EVIDENCE)
         if key is not None:
+            if check:
+                return JSONResponse({"ready": True})
             return artifacts.stored_response(
                 key, media_type="application/zip", filename=f"evidence-{job_id[:8]}.zip"
             )
+        if artifacts.archiving(job_id):
+            return _preparing_answer(job_id)
+    if check:
+        if handle is None and not await _job_exists(job_id):
+            raise HTTPException(status_code=404, detail="Job not found")
+        return JSONResponse({"ready": True})
     if handle is not None:
         archive = await service.build_evidence_bundle(handle)
     else:
@@ -277,30 +287,110 @@ async def job_recording(job_id: str) -> dict[str, Any]:
 
 
 @router.get("/jobs/{job_id}/recording.zip")
-async def job_recording_archive(job_id: str) -> Response:
+async def job_recording_archive(job_id: str, check: Annotated[bool, Query()] = False) -> Response:
     """The recording: each rendition joined into one playable file per clip, the decrypted
     copy of a protected rendition, audio and video joined when ffmpeg is installed, and the
-    network log of the clip's own minutes. Streamed as it is built."""
+    network log of the clip's own minutes.
+
+    A finished run's recording is the archive it filed in storage, streamed by this server.
+    Building it is heavy — every segment joined, video and audio muxed — so a finished run's
+    recording is never built inside a request: while it is still being filed, or left on this
+    host, it is moved to storage in the background and the answer is 202 until it is there.
+    Only a run still recording is streamed as it is built.
+    """
     from app.config import get_settings
     from app.reports.recording import recording_state, stream_recording
 
     root = get_settings().rba_recordings_dir
-    state = recording_state(root, job_id)
-    if not state.get("available"):
+    handle = job_manager.get(job_id)
+    running = handle is not None and handle.status in ("RUNNING", "PENDING")
+    if not running:
         key = await artifacts.find(job_id, artifacts.RECORDING_ZIP)
         if key is not None:
+            if check:
+                return JSONResponse({"ready": True})
             return artifacts.stored_response(
                 key, media_type="application/zip", filename=f"recording-{job_id[:8]}.zip"
             )
+        if artifacts.archiving(job_id) or artifacts.recording_preparing(job_id):
+            return _preparing_answer(job_id)
+    state = recording_state(root, job_id)
+    if not state.get("available"):
         raise HTTPException(
             status_code=404,
             detail="This run has no recording: start it with Record stream on.",
         )
+    if not running:
+        artifacts.prepare_recording(job_id)
+        return _preparing_answer(job_id)
+    if check:
+        return JSONResponse({"ready": True})
     return StreamingResponse(
         stream_recording(root, job_id),
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="recording-{job_id[:8]}.zip"'},
     )
+
+
+async def _job_exists(job_id: str) -> bool:
+    from app.db import session as db_session
+    from app.db.models import Job as JobRow
+
+    async with db_session.session_scope() as session:
+        return (await session.scalar(select(JobRow.id).where(JobRow.id == job_id))) is not None
+
+
+@router.get("/jobs/{job_id}/downloads")
+async def job_downloads(job_id: str) -> dict[str, Any]:
+    """What a run offers to download, for the Reports tab's per-channel menu.
+
+    Each entry says whether it is there now, is being prepared, or does not exist for this run
+    (no recording when the run was not recorded). The files themselves come through this
+    server from storage; the menu never holds a storage or CDN address.
+    """
+    from app.config import get_settings
+    from app.db import session as db_session
+    from app.db.models import Report
+    from app.reports.recording import recording_state
+
+    handle = job_manager.get(job_id)
+    running = handle is not None and handle.status in ("RUNNING", "PENDING")
+    if handle is None and not await _job_exists(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
+    async with db_session.session_scope() as session:
+        rows = (
+            await session.execute(
+                select(Report.id, Report.format)
+                .where(Report.job_id == job_id, Report.size_bytes > 0)
+                .order_by(Report.id.desc())
+            )
+        ).all()
+    latest: dict[str, int] = {}
+    for report_id, fmt in rows:
+        latest.setdefault(str(fmt), int(report_id))
+    busy = artifacts.archiving(job_id)
+    recorded = (
+        await artifacts.find(job_id, artifacts.RECORDING_ZIP) is not None
+        or bool(recording_state(get_settings().rba_recordings_dir, job_id).get("available"))
+    )
+    return {
+        "job_id": job_id,
+        "running": running,
+        # Reports, evidence and archives are written when the run ends; until then: preparing.
+        "preparing": busy,
+        "html": {"report_id": latest.get("html"), "url": _report_url(latest.get("html"))},
+        "pdf": {"report_id": latest.get("pdf"), "url": _report_url(latest.get("pdf"))},
+        "evidence": {"available": True, "url": f"/api/jobs/{job_id}/evidence.zip"},
+        "network_log": {
+            "available": await network_log.poll_count(job_id) > 0,
+            "url": f"/api/jobs/{job_id}/network-log.zip",
+        },
+        "recording": {"available": recorded, "url": f"/api/jobs/{job_id}/recording.zip"},
+    }
+
+
+def _report_url(report_id: int | None) -> str | None:
+    return f"/api/reports/{report_id}/download" if report_id is not None else None
 
 
 # -- the poll log --------------------------------------------------------------
@@ -360,7 +450,7 @@ async def network_log_archive(job_id: str, check: Annotated[bool, Query()] = Fal
             return artifacts.stored_response(
                 key, media_type="application/zip", filename=f"network-log-{job_id[:8]}.zip"
             )
-        if artifacts.preparing(job_id):
+        if artifacts.preparing(job_id) or artifacts.archiving(job_id):
             return _preparing_answer(job_id)
     count = await network_log.poll_count(job_id)
     if count == 0:

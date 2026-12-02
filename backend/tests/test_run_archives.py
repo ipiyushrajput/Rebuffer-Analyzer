@@ -154,20 +154,32 @@ def s3_cdn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         reset_storage()
 
 
-async def test_on_s3_downloads_go_through_cloudfront(origin: FixtureServer, s3_cdn: None) -> None:
+async def test_on_s3_downloads_are_streamed_by_the_server_and_never_show_the_cdn(
+    origin: FixtureServer, s3_cdn: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from app.api.reports import download_report, evidence_bundle, network_log_archive
+    from app.config import get_settings
     from app.jobs.manager import job_manager
     from app.reports import service
 
     job_id = await _recorded_run(origin, name="Cdn Channel")
     prefix = await _prefix(job_id)
+    await job_manager.drain_archives()
 
+    # By default the server reads the object and streams it: no CloudFront address leaves.
     response = await network_log_archive(job_id)
-    assert isinstance(response, RedirectResponse)
-    assert response.headers["location"] == (
+    assert isinstance(response, StreamingResponse)
+    assert "cloudfront" not in str(response.headers).lower()
+    assert isinstance(await evidence_bundle(job_id), StreamingResponse)
+
+    # Only when a deployment turns CDN downloads on is the browser sent to CloudFront.
+    monkeypatch.setattr(get_settings(), "rba_cdn_downloads", True)
+    redirected = await network_log_archive(job_id)
+    assert isinstance(redirected, RedirectResponse)
+    assert redirected.headers["location"] == (
         f"https://d222.cloudfront.net/{prefix}/archives/network-log.zip"
     )
-    assert isinstance(await evidence_bundle(job_id), RedirectResponse)
+    monkeypatch.setattr(get_settings(), "rba_cdn_downloads", False)
 
     handle = job_manager.get(job_id)
     assert handle is not None and handle.result is not None
@@ -175,14 +187,83 @@ async def test_on_s3_downloads_go_through_cloudfront(origin: FixtureServer, s3_c
     async with db_session.session_scope() as session:
         report = (
             await session.execute(
-                select(Report.id, Report.content, Report.storage_key).where(Report.job_id == job_id)
+                select(Report.id, Report.content, Report.storage_key)
+                .where(Report.job_id == job_id)
+                .order_by(Report.id.desc())
             )
         ).first()
     assert report is not None
     assert report.content is None, "the bytes are in storage, not in the row"
     assert report.storage_key and report.storage_key.startswith(f"{prefix}/reports/")
     download = await download_report(report.id, inline=False)
-    assert isinstance(download, RedirectResponse)
+    assert isinstance(download, StreamingResponse)
     # Viewed inline, the Reports tab reads it through the backend.
     inline = await download_report(report.id, inline=True)
     assert inline.body.startswith(b"<!")
+
+
+# -- the Reports tab is where a run's files are ----------------------------------------------
+
+
+async def test_a_finished_run_files_its_report_and_lists_every_download(
+    origin: FixtureServer, local_store: Path
+) -> None:
+    from app.api.reports import job_downloads
+
+    job_id = await _recorded_run(origin, name="Downloads Channel")
+    async with db_session.session_scope() as session:
+        formats = set(
+            (await session.execute(select(Report.format).where(Report.job_id == job_id))).scalars()
+        )
+    assert "html" in formats, "the run filed its report when it ended, with nobody asking"
+
+    listed = await job_downloads(job_id)
+    assert listed["preparing"] is False
+    assert listed["html"]["url"].startswith("/api/reports/")
+    assert listed["network_log"]["available"] is True
+    assert listed["recording"]["available"] is True
+    for entry in ("evidence", "network_log", "recording"):
+        assert listed[entry]["url"].startswith(f"/api/jobs/{job_id}/")
+    assert "cloudfront" not in str(listed).lower()
+
+
+async def test_while_a_run_is_being_filed_its_downloads_answer_preparing(
+    origin: FixtureServer, local_store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api.reports import evidence_bundle, job_recording_archive, network_log_archive
+    from app.reports import artifacts
+
+    job_id = await _recorded_run(origin, name="Preparing Channel")
+    # As in the seconds after a run stops, before its archives reach storage.
+    monkeypatch.setattr(artifacts, "find", _nothing_stored)
+    artifacts._archiving.add(job_id)
+    try:
+        for endpoint in (network_log_archive, evidence_bundle, job_recording_archive):
+            answer = await endpoint(job_id, check=True)
+            assert answer.status_code == 202, endpoint.__name__
+            assert answer.headers["retry-after"]
+    finally:
+        artifacts._archiving.discard(job_id)
+
+
+async def test_a_recording_left_on_the_host_is_moved_to_storage_not_built_in_the_request(
+    origin: FixtureServer, local_store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api.reports import job_recording_archive
+    from app.reports import artifacts
+
+    job_id = await _recorded_run(origin, name="Leftover Channel")
+    moved: list[str] = []
+    monkeypatch.setattr(artifacts, "find", _nothing_stored)
+    monkeypatch.setattr(
+        "app.reports.recording.recording_state", lambda root, job: {"available": True}
+    )
+    monkeypatch.setattr(artifacts, "prepare_recording", moved.append)
+
+    answer = await job_recording_archive(job_id)
+    assert answer.status_code == 202
+    assert moved == [job_id]
+
+
+async def _nothing_stored(job_id: str, name: str) -> None:
+    return None
