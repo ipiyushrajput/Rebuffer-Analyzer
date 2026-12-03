@@ -269,7 +269,7 @@ frontend/src/
   then. When a run ends, the polls a finding names and every poll inside an incident window
   (±30 s) are pinned; both follow the retention (below), a running job is never purged, and
   orphaned bodies go with the
-  last poll that carried them. `GET /api/jobs/{id}/network-log.zip` streams every poll as a
+  last poll that carried them. `GET /api/jobs/{id}/files/network-log` streams every poll as a
   file, `polls.csv` and a HAR 1.2 (playlists and segment fetches) from a spooled temp file.
 - **Everything is kept 30 days, and nothing longer.** `RBA_RETENTION_DAYS` (Settings →
   Preferences outranks it, `retention.retention_days()`) bounds every run — job, findings,
@@ -296,6 +296,11 @@ frontend/src/
   its own size with a short buffer, since every byte it plays crosses the ALB through
   `/api/proxy`.
 - **A run's files are downloaded from the Reports tab, through this server, and nowhere else.**
+  **No download address ends in a file extension.** SMS's shared load balancer answers every
+  path ending in `.zip` itself with 503, so the page asks `GET /api/jobs/{id}/files/<kind>`
+  (`network-log`, `evidence`, `recording`, `escalation?owner=`) and the bulk bundle at
+  `/api/bulk/jobs/{id}/files/reports`; the filename arrives in `Content-Disposition`. The old
+  `.zip` routes stay for direct use and are never linked from the page.
   A realtime or aging run files its HTML and PDF report when it ends (`artifacts.finish_run`,
   `RBA_AUTO_REPORTS`), because a report renders only from the result the running process
   holds; its evidence, network log and recording are filed to storage in the same background
@@ -484,7 +489,7 @@ frontend/src/
   keeps the pre-roll before it and the post-roll after it. Every recorder shares one byte count
   against `rba_recordings_quota_gb` and stops with a stated reason at the quota. The purge
   removes full recordings with the samples and incident clips with the pinned retention, never
-  a running job's. `GET /api/jobs/{id}/recording.zip` streams each rendition joined into one
+  a running job's. `GET /api/jobs/{id}/files/recording` streams each rendition joined into one
   playable file per clip, the decrypted copy, audio and video joined by ffmpeg when installed,
   and the clip's own network log. An evidence download for a run no longer in memory is built
   from the database and the poll log and says that the session's segment bytes went with it.

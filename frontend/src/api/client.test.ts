@@ -74,3 +74,20 @@ describe('a lapsed SMS login', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('download addresses', () => {
+  // SMS's load balancer answers any path ending in .zip itself (503), so none may.
+  it('carry no file extension', async () => {
+    const { endpoints } = await clientUnder('/streamlens/')
+    const urls = [
+      endpoints.networkLogUrl('job-1'),
+      endpoints.evidenceUrl('job-1'),
+      endpoints.recordingUrl('job-1'),
+      endpoints.escalationPackUrl('job-1', 'CDN'),
+    ]
+    for (const url of urls) {
+      expect(url).toContain('/api/jobs/job-1/files/')
+      expect(url.split('?')[0]).not.toMatch(/\.zip$/)
+    }
+  })
+})

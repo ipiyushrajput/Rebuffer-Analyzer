@@ -267,3 +267,48 @@ async def test_a_recording_left_on_the_host_is_moved_to_storage_not_built_in_the
 
 async def _nothing_stored(job_id: str, name: str) -> None:
     return None
+
+
+# -- no download address ends in .zip -------------------------------------------------------
+# SMS's shared load balancer answers paths ending in `.zip` itself (503), so they never reach
+# StreamLens. Every file the page offers has an address without an extension.
+
+
+async def _streamed(response: object) -> bytes:
+    assert isinstance(response, StreamingResponse), type(response)
+    return b"".join([chunk async for chunk in response.body_iterator])  # type: ignore[misc]
+
+
+async def test_on_s3_the_extension_free_addresses_serve_the_stored_objects(
+    origin: FixtureServer, s3_cdn: None
+) -> None:
+    import boto3
+
+    from app.api.reports import job_downloads, job_file
+
+    job_id = await _recorded_run(origin, name="No Extension Channel")
+    prefix = await _prefix(job_id)
+    s3 = boto3.client("s3", region_name="us-east-1")
+
+    for kind, key in (
+        ("network-log", f"{prefix}/archives/network-log.zip"),
+        ("evidence", f"{prefix}/archives/evidence.zip"),
+        ("recording", f"{prefix}/recording/full/recording.zip"),
+    ):
+        stored = s3.get_object(Bucket="streamlens-prod", Key=key)["Body"].read()
+        ready = await job_file(job_id, kind, check=True)
+        assert ready.status_code == 200, kind
+        served = await _streamed(await job_file(job_id, kind))
+        assert served == stored, f"{kind} is the object stored in S3, byte for byte"
+
+    listed = await job_downloads(job_id)
+    for entry in ("evidence", "network_log", "recording"):
+        assert not listed[entry]["url"].endswith(".zip")
+        assert listed[entry]["url"].startswith(f"/api/jobs/{job_id}/files/")
+
+
+def test_the_extension_free_addresses_answer_through_the_api(api: TestClient) -> None:
+    missing = api.get("/api/jobs/no-such-job/files/unknown")
+    assert missing.status_code == 404
+    assert api.get("/api/jobs/no-such-job/files/escalation").status_code == 400
+    assert api.get("/api/jobs/no-such-job/files/network-log?check=true").status_code == 404

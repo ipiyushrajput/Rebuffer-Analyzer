@@ -281,7 +281,7 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
               >
                 Consolidated report
               </a>
-              <a className="btn-ghost btn-sm" href={api.url(`/bulk/jobs/${job.id}/reports.zip`)}>
+              <a className="btn-ghost btn-sm" href={api.url(`/bulk/jobs/${job.id}/files/reports`)}>
                 <IconDownload size={14} />
                 All reports
               </a>

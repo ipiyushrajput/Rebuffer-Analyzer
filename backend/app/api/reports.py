@@ -369,9 +369,8 @@ async def job_downloads(job_id: str) -> dict[str, Any]:
     for report_id, fmt in rows:
         latest.setdefault(str(fmt), int(report_id))
     busy = artifacts.archiving(job_id)
-    recorded = (
-        await artifacts.find(job_id, artifacts.RECORDING_ZIP) is not None
-        or bool(recording_state(get_settings().rba_recordings_dir, job_id).get("available"))
+    recorded = await artifacts.find(job_id, artifacts.RECORDING_ZIP) is not None or bool(
+        recording_state(get_settings().rba_recordings_dir, job_id).get("available")
     )
     return {
         "job_id": job_id,
@@ -380,12 +379,12 @@ async def job_downloads(job_id: str) -> dict[str, Any]:
         "preparing": busy,
         "html": {"report_id": latest.get("html"), "url": _report_url(latest.get("html"))},
         "pdf": {"report_id": latest.get("pdf"), "url": _report_url(latest.get("pdf"))},
-        "evidence": {"available": True, "url": f"/api/jobs/{job_id}/evidence.zip"},
+        "evidence": {"available": True, "url": file_url(job_id, "evidence")},
         "network_log": {
             "available": await network_log.poll_count(job_id) > 0,
-            "url": f"/api/jobs/{job_id}/network-log.zip",
+            "url": file_url(job_id, "network-log"),
         },
-        "recording": {"available": recorded, "url": f"/api/jobs/{job_id}/recording.zip"},
+        "recording": {"available": recorded, "url": file_url(job_id, "recording")},
     }
 
 
@@ -616,3 +615,39 @@ async def job_snapshots(
     from app.api.realtime import read_snapshots
 
     return await read_snapshots(job_id, variant=variant, at=at)
+
+
+# -- the same files at addresses without a file extension -------------------------------------
+#
+# StreamLens sits behind SMS's shared load balancer, which keeps rules of its own for paths
+# ending in `.zip` and answers them itself (503) before they reach this server. Every download
+# the page offers therefore uses an address with no extension; the file name still arrives in
+# Content-Disposition. The `.zip` routes above stay for scripts and links that still use them.
+FILE_KINDS = ("network-log", "evidence", "recording", "escalation")
+
+
+@router.get("/jobs/{job_id}/files/{kind}")
+async def job_file(
+    job_id: str,
+    kind: str,
+    check: Annotated[bool, Query()] = False,
+    owner: Annotated[str | None, Query()] = None,
+) -> Response:
+    """A run's network log, evidence, recording or escalation pack, from storage (S3)."""
+    if kind == "network-log":
+        return await network_log_archive(job_id, check=check)
+    if kind == "evidence":
+        return await evidence_bundle(job_id, check=check)
+    if kind == "recording":
+        return await job_recording_archive(job_id, check=check)
+    if kind == "escalation":
+        if not owner:
+            raise HTTPException(status_code=400, detail="An escalation pack needs ?owner=")
+        return await escalation_pack(job_id, owner=owner)
+    raise HTTPException(
+        status_code=404, detail=f"No such file: {kind}. Known: {', '.join(FILE_KINDS)}."
+    )
+
+
+def file_url(job_id: str, kind: str) -> str:
+    return f"/api/jobs/{job_id}/files/{kind}"

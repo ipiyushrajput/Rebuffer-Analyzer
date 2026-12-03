@@ -502,6 +502,7 @@ async def download_consolidated(job_id: str, fmt: str) -> Response:
 
 
 @router.get("/jobs/{job_id}/reports.zip")
+@router.get("/jobs/{job_id}/files/reports")  # no extension: SMS's load balancer owns `.zip`
 async def download_bundle(job_id: str) -> Response:
     """Every per-channel report plus the consolidated one, as a ZIP from the database."""
     report = await _bulk_report(job_id)

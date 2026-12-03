@@ -665,10 +665,11 @@ export const endpoints = {
   /** Every playlist poll of a run as files, a HAR and a CSV. Read from the database. */
   /** What a run offers to download, for the Reports tab's per-run menu. */
   jobDownloads: (jobId: string) => api.get<JobDownloads>(`/jobs/${jobId}/downloads`),
-  networkLogUrl: (jobId: string) => api.url(`/jobs/${jobId}/network-log.zip`),
-  evidenceUrl: (jobId: string) => api.url(`/jobs/${jobId}/evidence.zip`),
+  // No download address ends in `.zip`: SMS's load balancer answers those paths itself (503).
+  networkLogUrl: (jobId: string) => api.url(`/jobs/${jobId}/files/network-log`),
+  evidenceUrl: (jobId: string) => api.url(`/jobs/${jobId}/files/evidence`),
   /** Every recorded rendition joined per clip, decrypted copies, and the clip's network log. */
-  recordingUrl: (jobId: string) => api.url(`/jobs/${jobId}/recording.zip`),
+  recordingUrl: (jobId: string) => api.url(`/jobs/${jobId}/files/recording`),
   jobFeedback: (jobId: string) => api.get<{ feedback: FeedbackData[] }>(`/jobs/${jobId}/feedback`),
   giveFeedback: (
     jobId: string,
@@ -688,7 +689,7 @@ export const endpoints = {
   unacknowledge: (id: number) => api.del<{ deleted: boolean }>(`/acknowledgements/${id}`),
   /** One owner's escalation: text, findings, marked playlists and a cURL per request. */
   escalationPackUrl: (jobId: string, owner: string) =>
-    api.url(`/jobs/${jobId}/escalation.zip?owner=${encodeURIComponent(owner)}`),
+    api.url(`/jobs/${jobId}/files/escalation?owner=${encodeURIComponent(owner)}`),
   /** The poll a finding fired on (or the rendition's poll at a moment), lines marked. */
   locatePoll: (jobId: string, body: LocateRequest) =>
     api.post<PollData>(`/jobs/${jobId}/polls/locate`, body),
