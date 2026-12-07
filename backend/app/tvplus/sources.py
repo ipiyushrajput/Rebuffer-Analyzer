@@ -215,9 +215,7 @@ async def channel_page(
     if source == cat.OSB:
         listing = await _osb_listing(code, fresh=refresh)
         chosen = [c for c in listing.channels if matches(c, query, drm)]
-        return _paged(
-            chosen, page=page, url=listing.url, today=today, skipped=listing.skipped
-        )
+        return _paged(chosen, page=page, url=listing.url, today=today, skipped=listing.skipped)
 
     if drm != "all":
         raise cat.CatalogueError(

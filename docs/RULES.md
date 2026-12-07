@@ -1402,6 +1402,11 @@ Every rule states the defect, the responsible owner, a single definite root-caus
 | `rebuffer_ratio_threshold` | `0.25` |
 | `cross_variant_msn_error_spread` | `5` |
 | `cross_variant_dsn_tolerance` | `2` |
+| `cross_variant_confirm_rounds` | `2` |
+| `cross_variant_duration_tolerance_s` | `0.1` |
+| `cross_variant_pdt_tolerance_s` | `1.0` |
+| `av_drift_min_s` | `0.5` |
+| `av_drift_fraction` | `0.02` |
 | `stale_playlist_factor` | `1.5` |
 | `download_ratio_warn` | `0.5` |
 | `download_ratio_error` | `1.0` |

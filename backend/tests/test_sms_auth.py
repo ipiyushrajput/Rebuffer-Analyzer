@@ -164,7 +164,9 @@ def test_sms_that_cannot_answer_lets_nobody_in(sms: FixtureServer, route: Route)
     assert len(_calls(sms)) == 2
 
 
-def test_sms_unreachable_lets_nobody_in(sms: FixtureServer, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sms_unreachable_lets_nobody_in(
+    sms: FixtureServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(get_settings(), "rba_sms_base_url", "http://127.0.0.1:9")
     assert _verify(fake_jwt(time.time() + 3600)).status == auth.UNVERIFIABLE
 
@@ -384,7 +386,9 @@ def test_a_websocket_without_a_login_is_refused(api: TestClient) -> None:
 def test_a_websocket_from_another_site_is_refused(api: TestClient) -> None:
     api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
     with pytest.raises(WebSocketDisconnect) as closed:
-        with api.websocket_connect("/ws/jobs/none", headers={"Origin": "https://evil.example.test"}):
+        with api.websocket_connect(
+            "/ws/jobs/none", headers={"Origin": "https://evil.example.test"}
+        ):
             pass
     assert closed.value.code == 1008
 
