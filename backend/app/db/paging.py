@@ -21,7 +21,7 @@ than the one it was tested on.
 
 from __future__ import annotations
 
-from typing import Any, TypeVar
+from typing import Any
 
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,13 +29,11 @@ from sqlalchemy.inspection import inspect
 
 from app.db.models import Base
 
-ModelT = TypeVar("ModelT", bound=Base)
-
 # How many keys one `IN (...)` carries when rows are fetched back by key.
 KEY_CHUNK = 500
 
 
-async def newest_rows(
+async def newest_rows[ModelT: Base](
     session: AsyncSession,
     model: type[ModelT],
     *,
@@ -68,7 +66,7 @@ async def newest_rows(
     return rows
 
 
-async def sorted_rows(
+async def sorted_rows[ModelT: Base](
     session: AsyncSession,
     model: type[ModelT],
     *,

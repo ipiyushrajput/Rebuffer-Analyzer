@@ -18,7 +18,7 @@ RUN npm ci || npm install
 COPY . .
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30.7-alpine
 
 # The nginx image renders /etc/nginx/templates/*.template with these variables at start-up,
 # into NGINX_ENVSUBST_OUTPUT_DIR; nginx.conf includes the result. STREAMLENS_BACKEND is the

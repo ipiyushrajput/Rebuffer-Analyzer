@@ -38,7 +38,7 @@ systemd service and an nginx site, and is what the dev, stg and prd servers run.
 
 | | Version | Required |
 |---|---|---|
-| Python | 3.11 or newer | yes |
+| Python | 3.12 or newer | yes |
 | Node.js | 20 LTS or newer (ships npm) | yes |
 | ffmpeg / ffprobe | any recent build | no — only the decode-error and quality detectors need it |
 | MySQL / MariaDB / PostgreSQL | any recent version | no — SQLite runs the whole app locally |
@@ -63,8 +63,17 @@ cd Rebuffer-Analyzer
 sudo deploy/prereqs-ubuntu.sh
 ```
 
-That installs Python 3.11+ with `venv`, Node 22, nginx, ffmpeg, rsync, curl and the MySQL
-client, and keeps anything already present at a usable version. Ubuntu's own packages are not
+That installs Python 3.12+ with `venv`, Node 22, nginx 1.30.7, ffmpeg, rsync, curl and the
+MySQL client, and keeps anything already present at a usable version.
+
+nginx is always exactly **1.30.7**, from nginx.org's own repository (Ubuntu ships 1.18 on 22.04
+and 1.24 on 24.04). The script pins it and holds the package (`apt-mark showhold` lists
+`nginx`), so `apt upgrade` never moves it. An nginx already on the machine at any other
+version, newer included, is replaced: `/etc/nginx` is first saved to
+`/var/backups/nginx-<date>.tar.gz`, and after the switch the machine's own configuration is put
+back, so the other sites it serves keep working. A `modules-enabled` link to a module that left
+with Ubuntu's packages is removed and named. To pin another version, run it as
+`sudo NGINX_VERSION=<x.y.z> deploy/prereqs-ubuntu.sh` and give `install.sh` the same variable. Ubuntu's own packages are not
 enough on their own: 22.04's `python3` is 3.10, so the script adds 3.12 from the deadsnakes
 PPA, and both releases' `nodejs` is older than 20, so Node 22 comes from NodeSource. The same
 by hand, on 24.04:
@@ -82,7 +91,8 @@ python3.12-venv python3.12-dev`, then run step 2's install as `make install PYTH
 Confirm:
 
 ```bash
-python3 --version    # 3.11 or newer (or python3.12 --version on 22.04)
+python3 --version    # 3.12 or newer (or python3.12 --version on 22.04)
+nginx -v             # nginx/1.30.7
 node --version       # v20 or newer
 ```
 
@@ -233,7 +243,7 @@ The installer, for the backend:
 
 - creates the `rba` system user;
 - copies the backend to `/opt/rba/backend` and builds its virtualenv with the newest Python
-  3.11+ on the host;
+  3.12+ on the host (a virtualenv from an older Python is rebuilt);
 - installs Chromium for PDF export into `/opt/rba/browsers`, with its system libraries;
 - writes `/opt/rba/backend/.env` from `.env.example` if there is none (mode 600, data paths
   under `/var/lib/rba`);
@@ -415,7 +425,7 @@ winget install Gyan.FFmpeg             # optional, enables the decode-error dete
 Close and reopen the terminal afterwards so `PATH` is picked up, then confirm:
 
 ```powershell
-python --version    # Python 3.11 or newer
+python --version    # Python 3.12 or newer
 node --version      # v20 or newer
 ```
 
@@ -807,7 +817,14 @@ appears once the first playlist and segment measurements complete.
 
 ### Ubuntu
 
-**`Python 3.11 or newer is not installed`.** Ubuntu 22.04's `python3` is 3.10. Run
+**`nginx … is installed; StreamLens is deployed on nginx 1.30.7`.** Run
+`sudo deploy/prereqs-ubuntu.sh`, which installs 1.30.7 from nginx.org and holds it. If it then
+stops with "rejects the existing configuration", the error above it names the line; the
+configuration from before the switch is in the `/var/backups/nginx-<date>.tar.gz` it names
+(`sudo tar -xzf <file> -C /etc` restores it). A module that Ubuntu shipped and nginx.org does
+not (`geoip2`, for one) is the usual cause.
+
+**`Python 3.12 or newer is not installed`.** Ubuntu 22.04's `python3` is 3.10. Run
 `sudo deploy/prereqs-ubuntu.sh`, which adds 3.12 from the deadsnakes PPA; the installer
 picks `python3.12` up on its own. For `make`, use `make install PYTHON=python3.12`.
 

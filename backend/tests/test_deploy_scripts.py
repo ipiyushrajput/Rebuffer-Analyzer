@@ -149,7 +149,7 @@ def test_the_ubuntu_installer_keeps_the_host_env_and_fails_loudly() -> None:
     assert "nginx -t || fail" in install
     # The page calls /api on its own origin, so one build serves the IP, a hostname and HTTPS.
     assert "VITE_API_BASE=http" not in install
-    assert "sys.version_info < (3, 11)" in install, "the installer must refuse Python < 3.11"
+    assert "sys.version_info < (3, 12)" in install, "the installer must refuse Python < 3.12"
 
 
 def test_chromium_is_installed_where_the_service_can_read_it() -> None:
@@ -166,7 +166,7 @@ def test_the_ubuntu_prerequisites_meet_the_documented_versions() -> None:
     prereqs = ROOT / "deploy" / "prereqs-ubuntu.sh"
     text = _read(prereqs)
     assert prereqs.stat().st_mode & 0o111, "deploy/prereqs-ubuntu.sh must be executable"
-    assert "sys.version_info < (3, 11)" in text
+    assert "sys.version_info < (3, 12)" in text
     assert "deadsnakes" in text, "Ubuntu 22.04's python3 is 3.10"
     assert "setup_22.x" in text, "Ubuntu's own nodejs is older than 20"
     for token in ("prereqs-ubuntu.sh", "deploy/install.sh", "systemctl", "journalctl"):
@@ -249,7 +249,9 @@ def test_the_backend_listens_where_install_sh_says() -> None:
     assert "--host 0.0.0.0" not in unit
     assert "Environment=RBA_HOST=127.0.0.1" in unit
     install = _read(ROOT / "deploy" / "install.sh")
-    assert 'if [ "$ROLE" = backend ]; then bind_host=0.0.0.0; else bind_host=127.0.0.1; fi' in install
+    assert (
+        'if [ "$ROLE" = backend ]; then bind_host=0.0.0.0; else bind_host=127.0.0.1; fi' in install
+    )
     example = _read(ROOT / "backend" / ".env.example")
     assert "RBA_HOST=127.0.0.1" in example
     assert "RBA_ENV=local" in example
@@ -309,3 +311,37 @@ def test_the_frontend_is_built_under_streamlens_by_default() -> None:
     assert "VITE_BASE_PATH: /streamlens/" in compose
     assert "STREAMLENS_BACKEND: ${STREAMLENS_BACKEND:-backend:8010}" in compose
     assert "VITE_API_BASE: http" not in compose, "no address is built into the bundle"
+
+
+def test_nginx_is_pinned_to_one_version_everywhere() -> None:
+    """The server runs exactly nginx 1.30.7, from nginx.org, held so apt never moves it."""
+    prereqs = _read(ROOT / "deploy" / "prereqs-ubuntu.sh")
+    install = _read(ROOT / "deploy" / "install.sh")
+    assert 'NGINX_VERSION="${NGINX_VERSION:-1.30.7}"' in prereqs
+    assert 'NGINX_VERSION="${NGINX_VERSION:-1.30.7}"' in install
+    assert "https://nginx.org/packages/ubuntu" in prereqs
+    assert "Pin: origin nginx.org" in prereqs, "Ubuntu's own nginx must never win"
+    assert "apt-mark hold nginx" in prereqs
+    # Another version is replaced, downgrades included, keeping the sites already configured.
+    assert "--allow-downgrades" in prereqs
+    assert "--force-confold" in prereqs
+    assert 'tar -czf "$backup" -C /etc nginx' in prereqs
+    # nginx.org's package writes its own nginx.conf (no sites-enabled include) over Ubuntu's;
+    # the machine's own configuration is put back so its other sites keep being served.
+    assert 'tar -xzf "$backup" -C /etc' in prereqs
+    # Ubuntu's nginx is never pulled in by the base packages.
+    base = prereqs.split("apt-get install -y -q ca-certificates", 1)[1].split("\n\n", 1)[0]
+    assert " nginx " not in base + " "
+    # install.sh refuses a frontend on any other nginx.
+    assert '[ "$NGINX_FOUND" = "$NGINX_VERSION" ] ||' in install
+    assert "FROM nginx:1.30.7-alpine" in _read(ROOT / "frontend" / "Dockerfile")
+
+
+def test_a_venv_from_before_python_3_12_is_rebuilt() -> None:
+    install = _read(ROOT / "deploy" / "install.sh")
+    assert 'rm -rf "$PREFIX/backend/.venv"' in install
+    assert "python3.11" not in install
+    setup = _read(ROOT / "deploy" / "windows" / "setup.ps1")
+    assert "-lt 12" in setup and "Remove-Venv" in setup
+    assert "-lt 12" in _read(ROOT / "deploy" / "windows" / "_common.ps1")
+    assert "python:3.12" in _read(ROOT / "backend" / "Dockerfile")

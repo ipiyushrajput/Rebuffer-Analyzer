@@ -46,7 +46,7 @@ make analyse URL=… ARGS="…"   /   make diagnose URL=…
 On an Ubuntu server (22.04 / 24.04), as root, from the checkout:
 
 ```
-deploy/prereqs-ubuntu.sh            # Python 3.11+, Node 22, nginx, ffmpeg, rsync, mysql-client
+deploy/prereqs-ubuntu.sh            # Python 3.12+, Node 22, nginx 1.30.7, ffmpeg, rsync, mysql-client
 deploy/install.sh                   # one machine: /opt/rba + systemd rba-backend + nginx :8080
 deploy/install.sh --role backend                        # two machines: the backend one
 deploy/install.sh --role frontend --backend IP:8010     # two machines: the nginx one
@@ -54,6 +54,14 @@ deploy/install.sh --role frontend --backend IP:8010 --snippet-only   # inside a 
 ```
 
 Re-running any of them is an upgrade.
+
+**nginx is exactly 1.30.7 and Python is 3.12 or newer.** `prereqs-ubuntu.sh` installs
+`NGINX_VERSION` from nginx.org's repository (pinned, `apt-mark hold`), replacing an nginx at any
+other version — downgrades included — after backing `/etc/nginx` up to `/var/backups`, and puts
+the machine's own configuration back over the package's, because nginx.org's `nginx.conf` has no
+`sites-enabled` include and the frontend machine serves other sites. `install.sh` refuses a
+frontend on any other nginx and rebuilds a venv older than 3.12. The Docker images, CI,
+`pyproject.toml` and the Windows scripts state the same versions.
 
 `install.sh` never replaces `/opt/rba/backend/.env`, installs Chromium into `/opt/rba/browsers`
 (the unit sets `PLAYWRIGHT_BROWSERS_PATH`; `ProtectHome` hides root's cache), builds the
@@ -113,7 +121,7 @@ frontend/src/
 
 ## Conventions
 
-- Python 3.11+, `ruff` + `mypy --strict` on `app/`, `pytest` with `pytest-asyncio`.
+- Python 3.12+, `ruff` + `mypy --strict` on `app/`, `pytest` with `pytest-asyncio`.
 - Every rule is declared in `app/analysis/rules/` and registered in the registry at import
   time. A rule carries `id`, `layer`, `severity`, `owner`, `title`, `root_cause`, `fix`,
   `rebuffer_impact`. Text is written in present-tense definite statements.

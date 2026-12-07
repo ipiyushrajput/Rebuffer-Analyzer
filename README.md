@@ -151,7 +151,7 @@ each incident, the thresholds used, the risk-score formula and a glossary.
 
 ## Quick start
 
-Python 3.11+ and Node 20+ are the only prerequisites. ffmpeg is optional — without it the
+Python 3.12+ and Node 20+ are the only prerequisites. ffmpeg is optional — without it the
 decode-error and quality detectors do not run and every other check does. Full instructions,
 including the `.env` file and the troubleshooting list, are in
 [`docs/SETUP.md`](docs/SETUP.md).
@@ -159,7 +159,7 @@ including the `.env` file and the troubleshooting list, are in
 **Ubuntu (and macOS)**
 
 ```bash
-sudo deploy/prereqs-ubuntu.sh           # Ubuntu only: Python 3.11+, Node 22, nginx, ffmpeg
+sudo deploy/prereqs-ubuntu.sh           # Ubuntu only: Python 3.12+, Node 22, nginx 1.30.7, ffmpeg
 make install                            # backend venv + frontend node_modules
 cp backend/.env.example backend/.env    # fill in DB_*, or set DB_ENGINE=sqlite
 make migrate                            # create or upgrade the schema
@@ -267,7 +267,7 @@ backups, the firewall and troubleshooting, is in
 ```bash
 sudo git clone https://github.com/ipiyushrajput/Rebuffer-Analyzer.git /srv/streamlens
 cd /srv/streamlens
-sudo deploy/prereqs-ubuntu.sh           # Python 3.11+, Node 22, nginx, ffmpeg, rsync, mysql-client
+sudo deploy/prereqs-ubuntu.sh           # Python 3.12+, Node 22, nginx 1.30.7, ffmpeg, rsync, mysql-client
 sudo deploy/install.sh                  # /opt/rba: venv, Chromium, migrations, bundle, systemd, nginx
 sudo nano /opt/rba/backend/.env         # DB_*, storage, secrets — then:
 sudo deploy/install.sh                  # migrations + restart with the settings

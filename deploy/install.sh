@@ -39,6 +39,8 @@ BACKEND="${STREAMLENS_BACKEND:-}"
 BASE_PATH="${STREAMLENS_BASE_PATH:-/streamlens}"
 SNIPPET_ONLY=0
 RESERVED_PORT=8001
+# The nginx StreamLens is deployed on; deploy/prereqs-ubuntu.sh installs exactly this one.
+NGINX_VERSION="${NGINX_VERSION:-1.30.7}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UNIT=/etc/systemd/system/rba-backend.service
 SITE=/etc/nginx/conf.d/rba.conf
@@ -128,18 +130,18 @@ for binary in "${need[@]}"; do
 done
 
 if [ "$WITH_BACKEND" -eq 1 ]; then
-  # The newest Python 3.11+ on the host; Ubuntu 22.04's python3 is 3.10.
+  # The newest Python 3.12+ on the host; Ubuntu 22.04's python3 is 3.10.
   PYTHON="${PYTHON:-}"
   if [ -z "$PYTHON" ]; then
-    for candidate in python3.13 python3.12 python3.11 python3; do
+    for candidate in python3.13 python3.12 python3; do
       if command -v "$candidate" >/dev/null &&
-         "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+         "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then
         PYTHON="$candidate"
         break
       fi
     done
   fi
-  [ -n "$PYTHON" ] || fail "Python 3.11 or newer is not installed. Run deploy/prereqs-ubuntu.sh first."
+  [ -n "$PYTHON" ] || fail "Python 3.12 or newer is not installed. Run deploy/prereqs-ubuntu.sh first."
   "$PYTHON" -c 'import venv, ensurepip' 2>/dev/null ||
     fail "$PYTHON has no venv module. Install ${PYTHON}-venv (apt-get install ${PYTHON##*/}-venv)."
   command -v ffmpeg >/dev/null || echo "note: ffmpeg is absent; the decode-error and quality detectors will not run."
@@ -149,6 +151,10 @@ if [ "$WITH_FRONTEND" -eq 1 ]; then
   NODE_MAJOR="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"
   [ "$NODE_MAJOR" -ge 20 ] || fail "Node $(node --version) is too old; 20 or newer is needed. Run deploy/prereqs-ubuntu.sh first."
   log "Using Node $(node --version)"
+  NGINX_FOUND="$(nginx -v 2>&1 | sed -nE 's|.*nginx/([0-9.]+).*|\1|p')"
+  [ "$NGINX_FOUND" = "$NGINX_VERSION" ] ||
+    fail "nginx ${NGINX_FOUND:-of unknown version} is installed; StreamLens is deployed on nginx $NGINX_VERSION. Run deploy/prereqs-ubuntu.sh first."
+  log "Using nginx $NGINX_FOUND"
 fi
 
 # --- backend ----------------------------------------------------------------
@@ -163,6 +169,13 @@ if [ "$WITH_BACKEND" -eq 1 ]; then
     --exclude '.pytest_cache' --exclude '.mypy_cache' --exclude '.ruff_cache' \
     "$REPO_ROOT/backend/" "$PREFIX/backend/"
 
+  # A venv keeps the Python that built it, so one from before 3.12 is rebuilt; .env and the
+  # data directory live outside it.
+  if [ -x "$PREFIX/backend/.venv/bin/python" ] &&
+     ! "$PREFIX/backend/.venv/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then
+    log "Rebuilding the venv on $("$PYTHON" -V) (it was $("$PREFIX/backend/.venv/bin/python" -V 2>&1))"
+    rm -rf "$PREFIX/backend/.venv"
+  fi
   [ -x "$PREFIX/backend/.venv/bin/python" ] || "$PYTHON" -m venv "$PREFIX/backend/.venv"
   "$PREFIX/backend/.venv/bin/python" -m pip install --upgrade pip >/dev/null
   "$PREFIX/backend/.venv/bin/python" -m pip install "$PREFIX/backend[mysql]"

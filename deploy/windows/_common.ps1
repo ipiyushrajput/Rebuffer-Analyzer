@@ -71,13 +71,13 @@ function Get-PythonLauncher {
         # The version string is the test, not $LASTEXITCODE: under Set-StrictMode that
         # automatic variable does not exist until a native command has run in the session.
         if ("$version" -match 'Python 3\.(\d+)') {
-            if ([int]$Matches[1] -lt 11) {
-                Write-Fail "Python 3.11 or newer is required; $version was found. Install it from https://python.org or with: winget install Python.Python.3.12"
+            if ([int]$Matches[1] -lt 12) {
+                Write-Fail "Python 3.12 or newer is required; $version was found. Install it from https://python.org or with: winget install Python.Python.3.12"
             }
             return $candidate
         }
     }
-    Write-Fail 'Python 3.11 or newer is not on PATH. Install it from https://python.org or with: winget install Python.Python.3.12 (tick "Add python.exe to PATH").'
+    Write-Fail 'Python 3.12 or newer is not on PATH. Install it from https://python.org or with: winget install Python.Python.3.12 (tick "Add python.exe to PATH").'
 }
 
 <#

@@ -96,7 +96,7 @@ include /etc/nginx/snippets/streamlens.conf;
 | Time | NTP / Amazon Time Sync enabled |
 | Inbound | Frontend: TCP 8080 (or the existing site's 443) from the load balancer / users. Backend: TCP 8010 from the frontend machine only. SSH/SSM for administration. **Port 8001 must stay free** (Metanalyser). |
 | Outbound | Unrestricted HTTPS/HTTP to the internet (see §8), S3 and the database |
-| Packages | Python 3.11+, Node 22, nginx, ffmpeg, rsync, MySQL client — `deploy/prereqs-ubuntu.sh` installs them. `deploy/install.sh` installs the application. |
+| Packages | Python 3.12+, Node 22, nginx 1.30.7 (from nginx.org), ffmpeg, rsync, MySQL client — `deploy/prereqs-ubuntu.sh` installs them. `deploy/install.sh` installs the application. |
 
 ## 2. Load balancer (ALB)
 
@@ -208,6 +208,7 @@ Also attach `AmazonSSMManagedInstanceCore` (administration) and `CloudWatchAgent
 | KeyOS CPIX endpoint, Widevine licence server | Protected channels |
 | S3 (gateway VPC endpoint recommended) | Storage |
 | PyPI, the npm registry, and Playwright's browser download host (`playwright install chromium`) | Installation and upgrades only |
+| `nginx.org` (HTTPS, `/packages/ubuntu`), `deb.nodesource.com`, `ppa.launchpadcontent.net` (deadsnakes, 22.04 only) and the Ubuntu mirrors | `deploy/prereqs-ubuntu.sh`: nginx 1.30.7, Node 22, Python 3.12 |
 | DNS (VPC resolver) | Name resolution, also measured by the analysis |
 
 ## 9. Values to send back to the StreamLens team

@@ -66,8 +66,13 @@ if ($Fresh -and (Test-Path $venv)) {
     # happens when a pip upgrade is interrupted or a file is locked or quarantined while it
     # is written. The venv holds nothing but installed packages, so it is rebuilt.
     $pipProblem = Test-VenvPip -Python $venvPython
+    # A venv keeps the Python that built it; one from before 3.12 is rebuilt on the new one.
+    $venvVersion = "$(& $venvPython --version 2>&1)"
     if ($pipProblem) {
         Write-Note "pip in backend\.venv does not run ($pipProblem). Rebuilding the virtualenv."
+        Remove-Venv -Path $venv
+    } elseif ($venvVersion -match 'Python 3\.(\d+)' -and [int]$Matches[1] -lt 12) {
+        Write-Note "backend\.venv runs $venvVersion; StreamLens needs 3.12 or newer. Rebuilding the virtualenv."
         Remove-Venv -Path $venv
     }
 }

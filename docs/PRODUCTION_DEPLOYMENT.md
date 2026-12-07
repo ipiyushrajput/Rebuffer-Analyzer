@@ -98,14 +98,15 @@ developers is in [`SETUP.md`](SETUP.md).
 ### Software
 
 **Bare metal (`deploy/install.sh`):** `sudo deploy/prereqs-ubuntu.sh` installs all of these on
-Ubuntu 22.04 or 24.04 (Python 3.12 from deadsnakes on 22.04, Node 22 from NodeSource), and
+Ubuntu 22.04 or 24.04 (Python 3.12 from deadsnakes on 22.04, Node 22 from NodeSource, nginx
+1.30.7 from nginx.org, pinned and held), and
 `install.sh` installs Chromium with its libraries.
 
 | Tool | Version | Notes |
 |---|---|---|
-| Python | 3.11 | |
+| Python | 3.12 or newer | |
 | Node | 20 or 22 LTS | Build only. |
-| nginx | 1.18+ | |
+| nginx | 1.30.7 exactly | From nginx.org; another version is replaced, keeping the machine's configuration. |
 | ffmpeg / ffprobe | — | |
 | `rsync`, `iproute2` | — | |
 | MySQL client | — | Needed for `deploy/backup.sh`. |
@@ -314,7 +315,7 @@ CPIX_SERVER_CERT=/etc/streamlens/cpix/server.crt
 sudo apt-get update && sudo apt-get install -y git
 sudo git clone https://github.com/ipiyushrajput/Rebuffer-Analyzer.git /srv/streamlens
 cd /srv/streamlens
-sudo deploy/prereqs-ubuntu.sh                # Python 3.11+, Node 22, nginx, ffmpeg, rsync, mysql-client
+sudo deploy/prereqs-ubuntu.sh                # Python 3.12+, Node 22, nginx 1.30.7, ffmpeg, rsync, mysql-client
 sudo install -d -m 755 /opt/rba/backend
 sudo install -m 600 /path/to/backend.env /opt/rba/backend/.env   # the values of §5, from a secure channel
 sudo deploy/install.sh                       # venv, Chromium, migrations, bundle, systemd unit, nginx site
