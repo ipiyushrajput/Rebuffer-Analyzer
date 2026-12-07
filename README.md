@@ -320,11 +320,34 @@ DB_PASSWORD=…
 DB_NAME=rba
 ```
 
-On start RBA creates the `rba` database and its tables, then reports the outcome at
-`/api/health` without revealing the host or the user. It never touches another
-application's tables. If the account cannot create databases, point `DB_NAME` at an
-existing one and set `DB_TABLE_PREFIX=rba_`; every RBA table is then created inside it
-under that prefix.
+It reports the outcome at `/api/health` without revealing the host or the user, and never
+touches another database on the server.
+
+**Before the first `install.sh`.** The installer creates the database named in `DB_NAME`
+— that one name, with `CREATE DATABASE IF NOT EXISTS`, and nothing else on the server — then
+applies the migrations, and only then starts the backend. If either step fails it stops and
+says why; it never starts the backend on a database the migrations did not build. It also
+refuses a `DB_NAME` that already holds tables but no `alembic_version`, naming them: that is
+another application's database, or one built outside the migrations.
+
+When the account may not create databases (a shared MySQL server usually), have the DBA run
+this once before `install.sh`, with the `DB_NAME` and `DB_USER` from `backend/.env`. The grant
+covers that one database and nothing else on the server:
+
+```sql
+CREATE DATABASE IF NOT EXISTS rba CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'rba'@'%' IDENTIFIED BY '<password>';
+GRANT ALL PRIVILEGES ON rba.* TO 'rba'@'%';
+```
+
+Check it from the backend machine: `mysql -h <DB_HOST> -u rba -p -e "SHOW DATABASES"` lists
+`rba`. The same check the installer makes: `cd /opt/rba/backend && sudo runuser -u rba --
+.venv/bin/python -m app.cli create-database`.
+
+`DB_NAME` must be a database nothing else uses: StreamLens's table names (`jobs`, `settings`,
+`channels`, …) are generic. `DB_TABLE_PREFIX` is not for a shared database — the migrations
+create the unprefixed names — so on a shared server the answer is a database of its own, as
+above.
 
 `DB_ENGINE=sqlite` needs nothing else and keeps a single file in `RBA_DATA_DIR` — useful
 for a laptop, not for the deployment.

@@ -63,6 +63,17 @@ the machine's own configuration back over the package's, because nginx.org's `ng
 frontend on any other nginx and rebuilds a venv older than 3.12. The Docker images, CI,
 `pyproject.toml` and the Windows scripts state the same versions.
 
+**The database is ready before the backend starts.** `install.sh` runs
+`python -m app.cli create-database` (`session.prepare_database()`: `CREATE DATABASE IF NOT
+EXISTS` for `DB_NAME` and nothing else on the server, sharing the one statement with the
+backend's own `ensure_database()`), then `alembic upgrade head`, then starts the service, and
+stops when either step fails. A backend started on a database the migrations did not build
+fills it with `create_all` and no `alembic_version`, and every later migration then fails on
+the first table — STG's first install did exactly that. A `DB_NAME` holding tables but no
+`alembic_version` is refused with the tables named: another application's database, or one
+built outside the migrations. The MySQL server is shared, so `DB_NAME` is StreamLens's alone;
+`DB_TABLE_PREFIX` is not a substitute, since the migrations create the unprefixed names.
+
 `install.sh` never replaces `/opt/rba/backend/.env`, installs Chromium into `/opt/rba/browsers`
 (the unit sets `PLAYWRIGHT_BROWSERS_PATH`; `ProtectHome` hides root's cache), builds the
 frontend for `/streamlens/` without an API base so it calls `/streamlens/api` on its own origin, and stops when `nginx -t`

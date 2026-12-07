@@ -206,9 +206,15 @@ if [ "$WITH_BACKEND" -eq 1 ]; then
   chmod 600 "$PREFIX/backend/.env"
   chown -R rba:rba "$PREFIX/backend" "$BROWSERS" "$DATA_DIR"
 
+  # The database comes before the service: a backend started on a database the migrations
+  # did not build creates every table itself, without Alembic's record, and every later
+  # migration then fails on the first table. So either step failing stops the install here.
+  log "Preparing the database"
+  (cd "$PREFIX/backend" && runuser -u rba -- "$PREFIX/backend/.venv/bin/python" -m app.cli create-database) ||
+    fail "The database is not ready (above). The backend was not started; check the DB_* settings in $PREFIX/backend/.env, fix it and re-run deploy/install.sh."
   log "Applying database migrations"
-  (cd "$PREFIX/backend" && runuser -u rba -- "$PREFIX/backend/.venv/bin/alembic" upgrade head) || \
-    echo "note: migrations did not run; check the DB_* settings in $PREFIX/backend/.env."
+  (cd "$PREFIX/backend" && runuser -u rba -- "$PREFIX/backend/.venv/bin/alembic" upgrade head) ||
+    fail "The migrations did not apply (above). The backend was not started; check the DB_* settings in $PREFIX/backend/.env and re-run deploy/install.sh."
 
   log "Installing the backend service"
   sed -e "s|/opt/rba|${PREFIX}|g" -e "s|/var/lib/rba|${DATA_DIR}|g" \

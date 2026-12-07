@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import text
@@ -94,6 +95,146 @@ async def session_scope() -> AsyncIterator[AsyncSession]:
             raise
 
 
+# Alembic's own bookkeeping table: a database built by the migrations always carries it.
+ALEMBIC_VERSION_TABLE = "alembic_version"
+
+
+def create_database_sql() -> str:
+    """What a DBA runs when StreamLens's account may not create its database itself."""
+    name = get_settings().db_name
+    user = get_settings().db_user or "<DB_USER>"
+    return (
+        f"CREATE DATABASE IF NOT EXISTS `{name}` "
+        "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
+        f"GRANT ALL PRIVILEGES ON `{name}`.* TO '{user}'@'%';"
+    )
+
+
+async def _create_database() -> bool:
+    """Create DB_NAME — and nothing else — when it is absent. True when this call created it.
+
+    The only statement StreamLens ever sends to the server rather than to its own database:
+    `CREATE DATABASE IF NOT EXISTS` for the configured name. It never drops, alters or reads
+    another database; the existence check asks about this one name only.
+    """
+    settings = get_settings()
+    engine_name = settings.db_engine.lower()
+    server_engine = create_async_engine(settings.server_database_url, isolation_level="AUTOCOMMIT")
+    try:
+        async with server_engine.connect() as connection:
+            if engine_name in ("mysql", "mariadb"):
+                found = await connection.execute(
+                    text(
+                        "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA "
+                        "WHERE SCHEMA_NAME = :name"
+                    ),
+                    {"name": settings.db_name},
+                )
+                if found.first() is not None:
+                    return False
+                await connection.execute(
+                    text(
+                        f"CREATE DATABASE IF NOT EXISTS `{settings.db_name}` "
+                        "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                    )
+                )
+                return True
+            exists = await connection.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                {"name": settings.db_name},
+            )
+            if exists.first() is not None:
+                return False
+            await connection.execute(text(f'CREATE DATABASE "{settings.db_name}"'))
+            return True
+    finally:
+        await server_engine.dispose()
+
+
+@dataclass(slots=True)
+class DatabaseCheck:
+    """Whether DB_NAME is ready for the migrations, and what to do when it is not."""
+
+    ok: bool
+    message: str
+    created: bool = False
+    tables: list[str] = field(default_factory=list)
+
+
+def _table_names(connection: Any) -> list[str]:
+    from sqlalchemy import inspect
+
+    return sorted(inspect(connection).get_table_names())
+
+
+async def prepare_database() -> DatabaseCheck:
+    """Make DB_NAME ready for `alembic upgrade head`, before the backend ever starts on it.
+
+    Creates the database when it is absent and the account is allowed to. Then refuses a
+    database that holds tables but no `alembic_version`: it either belongs to another
+    application — StreamLens's table names (`jobs`, `settings`, `channels`, ...) are generic,
+    and `create_all` would adopt a same-named table — or it was built outside the migrations,
+    which then fail on the first table. An empty database and one under Alembic are ready.
+    """
+    settings = get_settings()
+    name = settings.db_name
+    if settings.db_engine.lower() in ("sqlite", ""):
+        return DatabaseCheck(ok=True, message="SQLite: the database is a file; nothing to create.")
+
+    created = False
+    try:
+        created = await _create_database()
+    except Exception as exc:
+        return DatabaseCheck(
+            ok=False,
+            message=(
+                f"The database `{name}` could not be created: {describe_error(exc)}\n"
+                "Ask the DBA to run, then re-run deploy/install.sh:\n" + create_database_sql()
+            ),
+        )
+
+    probe = create_async_engine(settings.database_url)
+    try:
+        async with probe.connect() as connection:
+            tables = await connection.run_sync(_table_names)
+    except Exception as exc:
+        return DatabaseCheck(
+            ok=False,
+            created=created,
+            message=f"The database `{name}` cannot be opened: {describe_error(exc)}",
+        )
+    finally:
+        await probe.dispose()
+
+    verb = "created" if created else "exists"
+    if not tables:
+        return DatabaseCheck(ok=True, created=created, message=f"Database `{name}` {verb}, empty.")
+    if ALEMBIC_VERSION_TABLE in tables:
+        return DatabaseCheck(
+            ok=True,
+            created=created,
+            tables=tables,
+            message=f"Database `{name}` {verb}, under migrations ({len(tables)} tables).",
+        )
+    shown = ", ".join(tables[:12]) + (f" and {len(tables) - 12} more" if len(tables) > 12 else "")
+    return DatabaseCheck(
+        ok=False,
+        created=created,
+        tables=tables,
+        message=(
+            f"The database `{name}` already holds {len(tables)} table(s) ({shown}) but no "
+            f"`{ALEMBIC_VERSION_TABLE}`: the migrations did not build it. Nothing was changed.\n"
+            f"If it belongs to another application, set DB_NAME to a database of StreamLens's "
+            f"own in backend/.env.\n"
+            f"If it is StreamLens's and holds nothing to keep, stop the backend "
+            f"(systemctl stop rba-backend), drop and recreate `{name}`, and re-run "
+            f"deploy/install.sh.\n"
+            f"If it is StreamLens's and its data must stay, mark it as current: "
+            f"alembic stamp head."
+        ),
+    )
+
+
 async def ensure_database() -> str:
     """Create the `rba` database when the user is allowed to, otherwise fall back.
 
@@ -110,25 +251,7 @@ async def ensure_database() -> str:
         return schema_mode
 
     try:
-        server_engine = create_async_engine(
-            settings.server_database_url, isolation_level="AUTOCOMMIT"
-        )
-        async with server_engine.connect() as connection:
-            if engine_name in ("mysql", "mariadb"):
-                await connection.execute(
-                    text(
-                        f"CREATE DATABASE IF NOT EXISTS `{settings.db_name}` "
-                        "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-                    )
-                )
-            else:
-                exists = await connection.execute(
-                    text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                    {"name": settings.db_name},
-                )
-                if exists.first() is None:
-                    await connection.execute(text(f'CREATE DATABASE "{settings.db_name}"'))
-        await server_engine.dispose()
+        await _create_database()
         schema_mode = "database"
     except Exception as exc:
         logger.warning(

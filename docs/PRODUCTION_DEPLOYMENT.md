@@ -230,10 +230,16 @@ Attach to the instance profile (EC2), the task role (ECS) or IRSA (EKS). No acce
 - Network: reachable from the instances only (security group).
 
 ```sql
-CREATE DATABASE rba CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'rba'@'%' IDENTIFIED BY '<strong password>';
+CREATE DATABASE IF NOT EXISTS rba CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'rba'@'%' IDENTIFIED BY '<strong password>';
 GRANT ALL PRIVILEGES ON rba.* TO 'rba'@'%';
 ```
+
+`install.sh` creates `DB_NAME` itself when the account may (`python -m app.cli
+create-database`: `CREATE DATABASE IF NOT EXISTS` for that one name, nothing else on the
+server), then migrates, then starts the backend — and stops, without starting it, when either
+step fails. On a shared server run the SQL above first. It refuses a `DB_NAME` holding tables
+but no `alembic_version`: another application's database, or one the migrations did not build.
 
 ---
 

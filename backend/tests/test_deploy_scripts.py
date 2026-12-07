@@ -345,3 +345,17 @@ def test_a_venv_from_before_python_3_12_is_rebuilt() -> None:
     assert "-lt 12" in setup and "Remove-Venv" in setup
     assert "-lt 12" in _read(ROOT / "deploy" / "windows" / "_common.ps1")
     assert "python:3.12" in _read(ROOT / "backend" / "Dockerfile")
+
+
+def test_the_database_is_ready_before_the_backend_ever_starts() -> None:
+    """A backend started on a database the migrations did not build creates every table
+    itself, without Alembic's record, and every later migration fails on the first table."""
+    install = _read(ROOT / "deploy" / "install.sh")
+    create = install.index("-m app.cli create-database")
+    migrate = install.index('alembic" upgrade head')
+    start = install.index("systemctl restart rba-backend")
+    assert create < migrate < start
+    # Either failing stops the install; it never carries on to start the service.
+    assert "create-database) ||\n    fail " in install
+    assert "upgrade head) ||\n    fail " in install
+    assert "migrations did not run" not in install
