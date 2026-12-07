@@ -10,18 +10,22 @@ User=rba
 Group=rba
 WorkingDirectory=/opt/rba/backend
 
-# Credentials live only in this file, which is root-owned and mode 0600.
+# Credentials live only in this file, which is root-owned and mode 0600. It also sets RBA_HOST:
+# 127.0.0.1 when nginx is on this machine, 0.0.0.0 when it is on another (install.sh writes it).
+Environment=RBA_HOST=127.0.0.1
 EnvironmentFile=/opt/rba/backend/.env
+# Chromium for PDF export, installed here by install.sh: ProtectHome hides root's cache.
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/rba/browsers
 
 ExecStart=/opt/rba/backend/.venv/bin/uvicorn app.main:app \
-    --host 0.0.0.0 \
+    --host ${RBA_HOST} \
     --port ${RBA_PORT} \
     --workers 1 \
     --timeout-graceful-shutdown 30 \
     --no-access-log
 
-# One worker on purpose: jobs are held in process and resumed from the database on
-# restart, so a second worker would run each aging job twice.
+# One worker on purpose: a realtime run and its WebSocket live in the process that started
+# it. To run more, add instances behind the load balancer; job leases keep each job on one.
 
 Restart=on-failure
 RestartSec=5s

@@ -39,7 +39,34 @@ make build        # frontend production build + backend wheel
 make up / make down   # docker compose
 make rules        # regenerate docs/RULES.md from the rule registry
 make migrate      # alembic upgrade head
+make serve        # build the bundle, serve it on :8080 with the backend (no nginx)
+make analyse URL=… ARGS="…"   /   make diagnose URL=…
 ```
+
+On an Ubuntu server (22.04 / 24.04), as root, from the checkout:
+
+```
+deploy/prereqs-ubuntu.sh            # Python 3.12+, Node 22, nginx 1.30.7, ffmpeg, rsync, mysql-client
+deploy/install.sh                   # one machine: /opt/rba + systemd rba-backend + nginx :8080
+deploy/install.sh --role backend                        # two machines: the backend one
+deploy/install.sh --role frontend --backend IP:8010     # two machines: the nginx one
+deploy/install.sh --role frontend --backend IP:8010 --snippet-only   # inside a site owning /
+```
+
+Re-running any of them is an upgrade.
+
+**nginx is exactly 1.30.7 and Python is 3.12 or newer.** `prereqs-ubuntu.sh` installs
+`NGINX_VERSION` from nginx.org's repository (pinned, `apt-mark hold`), replacing an nginx at any
+other version — downgrades included — after backing `/etc/nginx` up to `/var/backups`, and puts
+the machine's own configuration back over the package's, because nginx.org's `nginx.conf` has no
+`sites-enabled` include and the frontend machine serves other sites. `install.sh` refuses a
+frontend on any other nginx and rebuilds a venv older than 3.12. The Docker images, CI,
+`pyproject.toml` and the Windows scripts state the same versions.
+
+`install.sh` never replaces `/opt/rba/backend/.env`, installs Chromium into `/opt/rba/browsers`
+(the unit sets `PLAYWRIGHT_BROWSERS_PATH`; `ProtectHome` hides root's cache), builds the
+frontend for `/streamlens/` without an API base so it calls `/streamlens/api` on its own origin, and stops when `nginx -t`
+fails.
 
 On Windows the same tasks run through PowerShell, since there is no `make`:
 
@@ -79,6 +106,7 @@ backend/app/
   reports/    Jinja2 templates + HTML/PDF renderers + escalation blocks
   bulk/       csv/xlsx/json parsing with column alias mapping
   db/         SQLAlchemy models, repository, session factory
+  storage/    object storage: local disk or S3 behind CloudFront, per-channel key layout
   tvplus/     the live channel catalogue: country table, dbconnect mapping, row parser
   cascada/    the field metrics: auth, client, series, store, scan, exports, errors,
               historical (the daily source), providers (channel → provider map), sources
@@ -93,7 +121,7 @@ frontend/src/
 
 ## Conventions
 
-- Python 3.11+, `ruff` + `mypy --strict` on `app/`, `pytest` with `pytest-asyncio`.
+- Python 3.12+, `ruff` + `mypy --strict` on `app/`, `pytest` with `pytest-asyncio`.
 - Every rule is declared in `app/analysis/rules/` and registered in the registry at import
   time. A rule carries `id`, `layer`, `severity`, `owner`, `title`, `root_cause`, `fix`,
   `rebuffer_impact`. Text is written in present-tense definite statements.
@@ -150,6 +178,44 @@ frontend/src/
   licensed solely by a number both playlists carry for moments that do not overlap. A video
   segment whose audio never arrives produces no pair at all, and `AUD-006` reports it. `AUD-006` and
   `AUD-007` run once at the end over everything sampled.
+- **Outside `local`, nothing under `/streamlens/` is served without a valid SMS login.**
+  StreamLens has no login of its own; it opens from SMS, whose sign-in leaves the `cnamet`
+  cookie (a JWT). nginx asks `GET /api/auth/verify` before the page, its assets, the API and
+  the WebSockets (`auth_request`); `/streamlens/healthz` alone is open. `app/auth.py` asks SMS
+  (`POST /sms/v1/auth/isAuthenticated` with that cookie plus the same token in `X-Access-Token`
+  and `Menu: Login`, without which SMS answers 403 to a valid token; never SMS's own login
+  APIs) **once per
+  token** and trusts a Pass until the token's own `exp` — about four hours — so a signed-in
+  user's clicks never reach SMS; a token whose `exp` has passed is refused without a call, a
+  refusal is remembered for a minute, and an SMS that cannot answer is never remembered and
+  never lets anyone in (it fails closed). The cache holds the token's SHA-256, never the token,
+  and the token is never logged; every refusal logs its reason. The Cookie header is split by
+  hand, never `SimpleCookie`, which silently stops at the first malformed cookie and loses
+  `cnamet` behind it. An SMS logout does not revoke a token, so trusting it until
+  `exp` is what SMS itself does. `cnamet` has no `SameSite` and no `HttpOnly`, so any API call
+  other than GET/HEAD/OPTIONS whose `Origin` (else `Referer`) is not this deployment's is
+  refused with 403 before SMS is asked (`auth.cross_site`); a caller sending neither header is
+  left to the cookie check. `auth_request` accepts only 2xx/401/403, so the endpoint spells
+  "SMS cannot answer" as 403 and the template turns it into 503; 401 redirects a page to the SMS
+  sign-in page (`X-Login-URL`) and answers an API call with 401 JSON naming it, which
+  `src/api/client.ts` follows. `AuthMiddleware` applies the same check to `/api` and `/ws`
+  reaching the backend directly (exempt: the check itself, `/api/health*`, `/api/metrics`), and
+  a WebSocket from another origin is refused. The rail's health poll runs once an hour
+  (`HEALTH_POLL_MS`) and on focus.
+- **StreamLens lives under `/streamlens/`, never at `/`.** The frontend machine serves other
+  things, so the UI, the API and the WebSockets are `/streamlens/`, `/streamlens/api/…` and
+  `/streamlens/ws/…`, plus `/streamlens/health` (the backend's health) and
+  `/streamlens/healthz` (nginx liveness). The prefix belongs to nginx alone: the backend keeps
+  `/api` and `/ws` and never learns it. `frontend/nginx/streamlens-locations.conf.template` is
+  the one set of locations, strips the prefix in every `proxy_pass`, and takes the backend as
+  `${STREAMLENS_BACKEND}`, so it serves one machine or two. Bare metal renders it to
+  `/etc/nginx/snippets/streamlens.conf` and Docker through the nginx image's templates. The
+  bundle is built with `base` = `VITE_BASE_PATH` (default `/streamlens/`), and the Vite dev and
+  preview proxies strip the prefix as nginx does. A URL the backend hands to the page goes
+  through `publicPath()` in `src/api/client.ts`. A URI inside a proxied playlist is relative
+  (`proxy?u=…`) and resolves under whatever prefix served the playlist. Redirects are
+  relative (`absolute_redirect off`), since behind TLS termination or a mapped port nginx
+  does not see the scheme and port the browser used.
 - Thresholds are never inlined. They live in `app/config.py` (`Thresholds`), are editable
   in the Settings tab, and are persisted in the DB.
 - **The User-Agent is a measurement condition, not a constant.** A CDN and a packager both
@@ -172,12 +238,17 @@ frontend/src/
   because applied literally they call an on-time 1080p channel a continuous rebuffer; section
   2 lists `OutputMgr` as the separate download queue. A change here needs a number from the
   player document or from the player team, never a guess.
-- **The database holds everything.** Jobs, findings, incidents, samples, snapshots, settings
-  and the rendered reports (`reports.content`, LONGBLOB on MySQL). The analyzer host keeps no
-  state, so a second instance serves a report it did not render. `RBA_REPORT_STORAGE` is
-  `database` by default; `both` mirrors a copy to `RBA_REPORTS_DIR`. Bulk archives and
-  evidence bundles are built in memory and streamed. A schema change needs an Alembic
-  revision in `backend/alembic/versions/`.
+- **The database holds the records; files go to object storage.** Jobs, findings, incidents,
+  samples, the poll log and settings live in the database; the analyzer host keeps no state,
+  so a second instance serves a report it did not render. `RBA_REPORT_STORAGE=auto` (the
+  default) sends report bytes to object storage outside `local` — megabytes of HTML per report
+  do not belong in MySQL — and keeps them in `reports.content` on a developer's machine;
+  `python -m app.cli move-reports` moves existing ones out. `findings.evidence` keeps at most
+  five samples per finding; `playlist_snapshots` is no longer written (the poll log replaced
+  it). `/api/health` reports the database size by table (`database_size`, cached ten
+  minutes). With S3, a finished run's recording never stays on the host: the retention pass
+  uploads or removes any leftover. Bulk archives and evidence bundles are built in memory and
+  streamed. A schema change needs an Alembic revision in `backend/alembic/versions/`.
 - **The database is reconciled at startup and never altered behind an operator.**
   `create_all` adds a table that is missing and never touches one that is there, so a
   revision adding a column does nothing until somebody runs it — and until then the code
@@ -204,10 +275,57 @@ frontend/src/
   being handled in a per-task `ContextVar`, and `_record` stamps it into each evidence sample
   as `poll`, so a finding from hour three of an aging run opens on the window as it stood
   then. When a run ends, the polls a finding names and every poll inside an incident window
-  (±30 s) are pinned: ordinary polls follow `rba_sample_retention_days`, pinned ones
-  `rba_pinned_retention_days`, a running job is never purged, and orphaned bodies go with the
-  last poll that carried them. `GET /api/jobs/{id}/network-log.zip` streams every poll as a
+  (±30 s) are pinned; both follow the retention (below), a running job is never purged, and
+  orphaned bodies go with the
+  last poll that carried them. `GET /api/jobs/{id}/files/network-log` streams every poll as a
   file, `polls.csv` and a HAR 1.2 (playlists and segment fetches) from a spooled temp file.
+- **Everything is kept 30 days, and nothing longer.** `RBA_RETENTION_DAYS` (Settings →
+  Preferences outranks it, `retention.retention_days()`) bounds every run — job, findings,
+  incidents, samples, poll log, reports with their bytes, its storage folder — and batches and
+  the CASCADA sample tables; `RBA_SAMPLE_RETENTION_DAYS` / `RBA_PINNED_RETENTION_DAYS` are
+  optional, shorter overrides. `app/jobs/retention.py` runs ten minutes after startup and then
+  hourly, on one instance (a conditional UPDATE on the `retention_pass` settings row), never on
+  a running job, and deletes through `app/db/chunked.py`: a chunk of primary keys per short
+  transaction, because one statement over a day-long run's samples held a pooled connection
+  and row locks long enough to fail every request behind it. `purge.purge_job` (the Delete
+  button) deletes the same way and never reads a report's bytes. The S3 lifecycle rule expires
+  `channels/` after the same 30 days and is only a backstop. Kept: settings, schedules,
+  acknowledgements and finding feedback.
+- **A request never outlasts the shared load balancer.** StreamLens sits behind SMS's ALB, whose
+  idle timeout is 60 s, and nginx turns a backend that stops answering into 503. A Delete waits
+  at most `purge.REQUEST_BUDGET_S` (10 s) for its chunked purge and answers 202 while the rest
+  runs in the background (`purge.deleting()` hides the run from every listing meanwhile). A
+  finished run's network log missing from storage is rebuilt inline only up to
+  `PREPARE_ABOVE_POLLS`; a larger one is prepared in the background, filed in storage, and
+  answered 202 with `Retry-After` — `DownloadLink` asks `?check=true` and waits before
+  downloading. The archive writer yields to the event loop every 50 polls so the login check
+  keeps answering while it compresses. Load on the ALB is kept down by design: polling only
+  while work runs (`LIVE_POLL_MS`, 10 s), health once an hour, and the preview player capped to
+  its own size with a short buffer, since every byte it plays crosses the ALB through
+  `/api/proxy`.
+- **A run's files are downloaded from the Reports tab, through this server, and nowhere else.**
+  **No download address ends in a file extension.** SMS's shared load balancer answers every
+  path ending in `.zip` itself with 503, so the page asks `GET /api/jobs/{id}/files/<kind>`
+  (`network-log`, `evidence`, `recording`, `escalation?owner=`) and the bulk bundle at
+  `/api/bulk/jobs/{id}/files/reports`; the filename arrives in `Content-Disposition`. The old
+  `.zip` routes stay for direct use and are never linked from the page.
+  A realtime or aging run files its HTML and PDF report when it ends (`artifacts.finish_run`,
+  `RBA_AUTO_REPORTS`), because a report renders only from the result the running process
+  holds; its evidence, network log and recording are filed to storage in the same background
+  step. The Reports library lists one row per run, and opening it offers Download HTML, PDF,
+  Evidences, Network log and Recordings (when recorded), from `GET /api/jobs/{id}/downloads`.
+  Analysed channels, Realtime and Aging offer no downloads. Every download is read from storage
+  and streamed by the backend (`artifacts.stored_response`): the browser never sees an S3 or
+  CloudFront address, and a redirect to CloudFront happens only with `RBA_CDN_DOWNLOADS=true`.
+  While a run's files are still being written (`artifacts.archiving`), a download answers 202
+  "being prepared"; a finished run's recording is never built inside a request — one left on
+  the host is moved to storage in the background — because joining every segment on the event
+  loop stalled the login check and nginx answered 503. Bulk analysis is hidden from users
+  (`BULK_ENABLED` in `src/lib/constants.ts`), CASCADA's hand-off to it included.
+- **Every form control has an id or a name, and ids are unique on the page.** Tabs stay mounted,
+  so a component rendered in two tabs (`UrlForm` in Realtime and Aging) derives its ids from
+  React `useId`; Chrome's autofill audit lists a duplicate id, a control with neither id nor
+  name, and a label pointing at nothing.
 - **A listing sorts keys, never rows.** MySQL's filesort packs every selected column into
   `sort_buffer_size`, and a `jobs` row carries two JSON columns and five TEXT ones, so
   `select(Model).order_by(...)` over a table with history fails with error 1038, "Out of sort
@@ -292,6 +410,13 @@ frontend/src/
   (historical). A batch's spike correlation reads the aging runs the **previous** batch
   started, because those watched the week this batch measured, from realtime per-minute data
   read at report time; an aging run that started before that window is stated, not correlated.
+- **The batch report is written for the content partner.** Its `Issues` and `Analysis
+  Summary` columns (`app/batch/summary.py`) carry ERROR and CRITICAL findings only, one issue
+  per rule however many renditions it fired on. `Issues` is one `Issue N - <title>` line each;
+  `Analysis Summary` is root cause + detail of the worst occurrence under the same number.
+  Rule identifiers are scrubbed from both, the rules in `report_excluded_rules` (batch
+  settings, default MED-004 / MED-014 / MED-016) are left out, and nothing about spikes,
+  aging or correlation enters them. The correlation stays on the item and in its own sheet.
 - **A batch calls the engines, it does not reimplement them.** `app/batch/` composes what
   already exists: `app.cascada.service` for the country listing, the scan and the averaging,
   `app.analysis` through `job_manager.submit()` for every analysis and aging run. A second
@@ -333,7 +458,36 @@ frontend/src/
   `mp4decrypt` — a bundle that is short of something never leaves a reader guessing.
   `cbcs` is decrypted only by Bento4's `mp4decrypt`, reported by `/api/health`; `cenc` stays
   in process. No key, private key or credential reaches a bundle.
-- **A recording is the one thing the analyzer host keeps.** "Record stream" on a run starts
+- **Files live in object storage, one folder per channel.** `app/storage/` is one interface with
+  two backends: `local` (`RBA_STORAGE_DIR`, development) and `s3` (`RBA_S3_BUCKET`, the host's
+  IAM role, never a key in `.env`). A run's folder is
+  `channels/<slug>-<hash of the URL without query>/<day>/<job>/`, fixed on `jobs.storage_prefix`
+  when first used. When a run ends, `app/reports/artifacts.py` files its reports and writes
+  `archives/network-log.zip`,
+  `archives/evidence.zip` (with the session's segment bytes, while they are still in memory)
+  and `recording/<full|clips>/` there in the background, and the recording leaves the host.
+  `RBA_REPORT_STORAGE=storage` puts report bytes there too, the row being the index. Every
+  object carries a `retention` tag (`standard` 30 d, `pinned` 180 d, `keep`) that the bucket's
+  lifecycle rules act on; local storage purges by the same classes. A download asks storage
+  first and answers with a signed CloudFront URL (`RBA_CDN_*`) or a stream, and builds the
+  file on request only for a run still going or one archived before this existed. A download is
+  streamed by the server, never redirected to CloudFront unless `RBA_CDN_DOWNLOADS`. Deleting a
+  run deletes its folder. Tests set `RBA_STORAGE_DIR` and `RBA_RECORDINGS_DIR` to a temporary
+  directory in `conftest.py`; S3 is tested against moto, never AWS.
+- **Several instances share one database, and a job runs on exactly one.** `app/jobs/lease.py`:
+  the owner holds `jobs.lease_owner` / `lease_expires_at`, renewed every `RBA_JOB_LEASE_S / 3`
+  with the job's progress; a lapsed lease is taken over by one conditional UPDATE, so exactly
+  one instance resumes the job, and every instance looks for lapsed jobs once per lease period.
+  A stop asked of any instance is `jobs.stop_requested`, read by the owner on renewal. An
+  owner whose lease was taken while it stalled stops its copy and writes nothing
+  (`JobHandle.lease_lost`). The batch scheduler claims each firing with a conditional UPDATE.
+  Realtime runs are pinned to their instance by the load balancer's sticky sessions.
+- **Operations.** The DB pool is sized by `RBA_DB_POOL_SIZE` / `RBA_DB_MAX_OVERFLOW`.
+  `GET /api/metrics` is Prometheus text read from memory only. `app/secret_store.py` encrypts
+  the CASCADA session and the alert webhook with `RBA_SECRETS_KEY` before they reach the
+  settings table; an unsealed value reads as it was. `deploy/backup.sh` dumps MySQL.
+  `docs/PRODUCTION_DEPLOYMENT.md` and `docs/INFRA_REQUEST.md` describe production.
+- **A recording is written on the analyzer host while its run writes it.** "Record stream" on a run starts
   `app/analysis/recorder.py`: a worker per rendition downloads every segment its playlist lists
   (reusing the bytes the sampler already fetched), writes it under
   `RBA_RECORDINGS_DIR/<job>/`, and — for a protected rung whose key the run holds — a decrypted
@@ -343,7 +497,7 @@ frontend/src/
   keeps the pre-roll before it and the post-roll after it. Every recorder shares one byte count
   against `rba_recordings_quota_gb` and stops with a stated reason at the quota. The purge
   removes full recordings with the samples and incident clips with the pinned retention, never
-  a running job's. `GET /api/jobs/{id}/recording.zip` streams each rendition joined into one
+  a running job's. `GET /api/jobs/{id}/files/recording` streams each rendition joined into one
   playable file per clip, the decrypted copy, audio and video joined by ffmpeg when installed,
   and the clip's own network log. An evidence download for a run no longer in memory is built
   from the database and the poll log and says that the session's segment bytes went with it.
@@ -391,6 +545,23 @@ frontend/src/
   headers, and the country/environment to `dbconnect` mapping belongs in one place,
   `app/tvplus/catalogue.py`. The tab reads the country list from `/api/catalogue/countries`
   rather than holding a second copy.
+- **There are two catalogues, and `app/tvplus/sources.py` is the only switch.** `osb`
+  (default) or `dataplus`, chosen by the `catalogue_source` preference (read from the
+  settings table on every call, so every instance agrees), else `RBA_CATALOGUE_SOURCE`.
+  All channels, the CASCADA scan and the batch read through it. Each `Country` names the
+  sources that serve it, and `cat.served_by()` refuses the rest. OSB (`app/tvplus/osb.py`)
+  takes a fresh `atoken` from the token service on every read, then
+  `all_content_list?country=<CC>` (US or EU host by group), which names schedule zips; the one
+  with the latest `starttime` holds `rsp.providers[].channel[]`. A channel is its
+  `service_id`, `name`, the **first** `content[].content_uri` (one per programme, same stream,
+  `|COMPONENT=HLS` removed) and that entry's `drm` (`{}` clear, a `type` / `license_url`
+  protected; the licence URL is never kept). The list is cached for five minutes and only the
+  Search button reads afresh; a search (service id or name) and the DRM filter run on the
+  server over the whole list before paging, so a match on the last page is found from the
+  first. Dataplus walks every page once for a search and reports no DRM (`drm` is null).
+  `RBA_OSB_SERVICE_KEY` lives in `backend/.env` only; neither it nor the token is logged, put
+  in a URL the page sees, or repeated in an error. An earlier build called OSB "ORB": `orb`
+  as a stored preference or `RBA_CATALOGUE_SOURCE`, and `RBA_ORB_SERVICE_KEY`, still mean OSB.
 - Stopping a realtime session ends it: the player element is stopped and emptied, the store
   is reset, and the run is filed under Analysed channels. The Realtime tab returns to the
   state it was in before the analysis so the next one starts clean.
@@ -401,7 +572,14 @@ frontend/src/
 
 ## Deployment
 
-`107.109.131.68` — backend (uvicorn) on **8010**, frontend (nginx) on **8080**.
+`RBA_ENV` in `backend/.env` names the environment — `local` (the default, 127.0.0.1, no
+login), `dev` (`https://dev-sridce.samsungcloud.tv`), `stg` (`https://stg-sridce.samsungcloud.tv`)
+or `prd` (`https://sridtvplus-sms.samsungcloud.tv`) — from one table, `ENVIRONMENTS` in
+`app/config.py`. Backend (uvicorn) on **8010**, bound to `RBA_HOST` (127.0.0.1 beside nginx,
+0.0.0.0 only for `--role backend`), frontend (nginx) on **8080**, UI at `/streamlens/`. No
+deployment address is written into the repository. Frontend and backend may run on separate machines: then only TCP 8010 from
+the frontend machine to the backend machine is opened between them
+(`docs/INFRA_REQUEST.md` §0).
 Port **8001 is reserved by the existing Metanalyser backend and is never used.**
 Check with `ss -ltnp` before binding; if a port is taken, take the next free one and record
 it in `README.md` and `backend/.env`.

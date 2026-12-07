@@ -2,7 +2,11 @@
 
 import type { PlaylistSnapshotData, SegmentResultData } from '../ws/messages'
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? '/api'
+// The path the app is served under (`/streamlens/` by default, from VITE_BASE_PATH), without
+// its trailing slash. The API and the WebSockets sit below it, so the page reaches them on its
+// own origin wherever it is mounted.
+const BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, '')
+const API_BASE = import.meta.env.VITE_API_BASE || `${BASE_PATH}/api`
 
 export class ApiError extends Error {
   constructor(
@@ -12,6 +16,23 @@ export class ApiError extends Error {
   ) {
     super(message)
   }
+}
+
+/**
+ * The SMS login has lapsed or was never there: the server answered 401 and named the SMS
+ * sign-in page. The whole page goes there, since nothing under /streamlens/ works without it.
+ * Only an http(s) URL is followed, so a response cannot send the page anywhere else.
+ */
+export function loginRedirect(status: number, detail: unknown): string | null {
+  if (status !== 401 || typeof detail !== 'object' || detail === null) return null
+  const url = (detail as { login_url?: unknown }).login_url
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null
+  return url
+}
+
+function redirectToLogin(status: number, detail: unknown): void {
+  const url = loginRedirect(status, detail)
+  if (url && typeof window !== 'undefined') window.location.assign(url)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -29,6 +50,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* the body is not JSON; the text is the detail */
     }
+    redirectToLogin(response.status, detail)
     const message =
       typeof detail === 'object' && detail !== null && 'detail' in detail
         ? String((detail as { detail: unknown }).detail)
@@ -51,11 +73,24 @@ export const api = {
   url: (path: string) => `${API_BASE}${path}`,
 }
 
+/**
+ * Where the page reaches a path the backend handed it. The backend names its own routes
+ * (`/api/proxy?u=…`, `/api/drm/license`) and knows nothing of the prefix nginx serves it
+ * under, so a backend path is re-rooted on this page's API base. An absolute URL — a licence
+ * server in `direct` mode — is returned unchanged.
+ */
+export function publicPath(path: string): string {
+  if (path === '/api' || path.startsWith('/api/') || path.startsWith('/api?')) {
+    return `${API_BASE}${path.slice('/api'.length)}`
+  }
+  return path
+}
+
 export function wsUrl(path: string): string {
   const configured = import.meta.env.VITE_WS_BASE
   if (configured) return `${configured}${path.replace(/^\/ws/, '')}`
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${protocol}//${window.location.host}${path}`
+  return `${protocol}//${window.location.host}${BASE_PATH}${path}`
 }
 
 // --- typed endpoints --------------------------------------------------------
@@ -158,6 +193,29 @@ export interface CatalogueCountry {
   code: string
   name: string
   group: string
+  /** The catalogue sources that serve it: 'osb', 'dataplus'. */
+  sources: string[]
+}
+
+/** Which catalogue the backend reads, chosen in Settings. */
+export type CatalogueSource = 'osb' | 'dataplus'
+
+/** The countries the chosen catalogue serves. OSB has no environments to choose from. */
+export interface CatalogueCountries {
+  source: CatalogueSource
+  source_label: string
+  countries: CatalogueCountry[]
+  environments: string[]
+  page_size: number
+}
+
+/** One selectable catalogue in Settings, and whether the server holds what it needs. */
+export interface CatalogueSourceOption {
+  id: CatalogueSource
+  label: string
+  /** False for OSB when the service key is not set on the server. */
+  configured: boolean
+  countries: string[]
 }
 
 /** One channel as the catalogue lists it. `playback_url` already has the routing marker off. */
@@ -171,6 +229,52 @@ export interface CatalogueChannel {
   /** False when there is no playback URL, so there is nothing to analyse. */
   analysable: boolean
   extra: string[]
+  /** Whether the channel is protected; null when the catalogue does not say (Dataplus). */
+  drm: boolean | null
+  /** The DRM system, e.g. widevine; empty for a clear channel. */
+  drm_system: string
+}
+
+/** all, DRM channels only, or clear channels only. */
+export type DrmFilter = 'all' | 'yes' | 'no'
+
+export interface CatalogueQuery {
+  country: string
+  env: string
+  page: number
+  today?: string
+  /** Service id or channel name, matched across every page. */
+  q?: string
+  drm?: DrmFilter
+  /** Read the catalogue afresh: the Search button. Paging and searching reuse the last read. */
+  refresh?: boolean
+}
+
+/** The query string for one page of the catalogue. */
+export function catalogueQuery(params: CatalogueQuery): string {
+  const query = new URLSearchParams({
+    country: params.country,
+    env: params.env,
+    page: String(params.page),
+  })
+  if (params.today) query.set('today', params.today)
+  if (params.q?.trim()) query.set('q', params.q.trim())
+  if (params.drm && params.drm !== 'all') query.set('drm', params.drm)
+  if (params.refresh) query.set('refresh', 'true')
+  return query.toString()
+}
+
+/** A run's downloadable files; each URL is this server's, never a storage or CDN address. */
+export interface JobDownloads {
+  job_id: string
+  running: boolean
+  /** Reports and archives are written when a run ends; true while that is under way. */
+  preparing: boolean
+  html: { report_id: number | null; url: string | null }
+  pdf: { report_id: number | null; url: string | null }
+  evidence: { available: boolean; url: string }
+  network_log: { available: boolean; url: string }
+  recording: { available: boolean; url: string }
 }
 
 export interface CataloguePage {
@@ -184,7 +288,15 @@ export interface CataloguePage {
   url: string
   today: string
   country: CatalogueCountry
+  /** PRD or STG for Dataplus; empty for OSB. */
   environment: string
+  source: CatalogueSource
+  source_label: string
+  /** The search this page answers, across every page; empty for none. */
+  query: string
+  drm_filter: DrmFilter
+  /** False for Dataplus, which says nothing about DRM. */
+  reports_drm: boolean
 }
 
 // --- CASCADA: the field rebuffering metric -----------------------------------
@@ -493,15 +605,9 @@ export const endpoints = {
     ),
 
   catalogueCountries: () =>
-    api.get<{ countries: CatalogueCountry[]; environments: string[]; page_size: number }>(
-      '/catalogue/countries',
-    ),
-  catalogueChannels: (params: { country: string; env: string; page: number; today?: string }) =>
-    api.get<CataloguePage>(
-      `/catalogue/channels?country=${encodeURIComponent(params.country)}` +
-        `&env=${encodeURIComponent(params.env)}&page=${params.page}` +
-        (params.today ? `&today=${encodeURIComponent(params.today)}` : ''),
-    ),
+    api.get<CatalogueCountries>('/catalogue/countries'),
+  catalogueChannels: (params: CatalogueQuery) =>
+    api.get<CataloguePage>(`/catalogue/channels?${catalogueQuery(params)}`),
 
   cascadaSession: () => api.get<CascadaSessionState>('/cascada/session'),
   saveCascadaSession: (body: { cookie_header?: string; sessionid?: string; csrftoken?: string }) =>
@@ -557,10 +663,13 @@ export const endpoints = {
   batchLog: (id: string) => api.get<{ lines: BatchLogLine[] }>(`/batch/batches/${id}/log`),
   batchLogUrl: (id: string) => api.url(`/batch/batches/${id}/log?download=true`),
   /** Every playlist poll of a run as files, a HAR and a CSV. Read from the database. */
-  networkLogUrl: (jobId: string) => api.url(`/jobs/${jobId}/network-log.zip`),
-  evidenceUrl: (jobId: string) => api.url(`/jobs/${jobId}/evidence.zip`),
+  /** What a run offers to download, for the Reports tab's per-run menu. */
+  jobDownloads: (jobId: string) => api.get<JobDownloads>(`/jobs/${jobId}/downloads`),
+  // No download address ends in `.zip`: SMS's load balancer answers those paths itself (503).
+  networkLogUrl: (jobId: string) => api.url(`/jobs/${jobId}/files/network-log`),
+  evidenceUrl: (jobId: string) => api.url(`/jobs/${jobId}/files/evidence`),
   /** Every recorded rendition joined per clip, decrypted copies, and the clip's network log. */
-  recordingUrl: (jobId: string) => api.url(`/jobs/${jobId}/recording.zip`),
+  recordingUrl: (jobId: string) => api.url(`/jobs/${jobId}/files/recording`),
   jobFeedback: (jobId: string) => api.get<{ feedback: FeedbackData[] }>(`/jobs/${jobId}/feedback`),
   giveFeedback: (
     jobId: string,
@@ -580,7 +689,7 @@ export const endpoints = {
   unacknowledge: (id: number) => api.del<{ deleted: boolean }>(`/acknowledgements/${id}`),
   /** One owner's escalation: text, findings, marked playlists and a cURL per request. */
   escalationPackUrl: (jobId: string, owner: string) =>
-    api.url(`/jobs/${jobId}/escalation.zip?owner=${encodeURIComponent(owner)}`),
+    api.url(`/jobs/${jobId}/files/escalation?owner=${encodeURIComponent(owner)}`),
   /** The poll a finding fired on (or the rendition's poll at a moment), lines marked. */
   locatePoll: (jobId: string, body: LocateRequest) =>
     api.post<PollData>(`/jobs/${jobId}/polls/locate`, body),
@@ -655,6 +764,8 @@ export interface BatchSettings {
   retention_per_country: number
   /** Where a scheduled batch reads rebuffering from. A batch started by hand names its own. */
   scheduled_data_source: DataSource
+  /** Rules the report's Issues and Analysis Summary columns leave out, by rule id. */
+  report_excluded_rules: string[]
 }
 
 export interface BatchItem {
@@ -669,6 +780,9 @@ export interface BatchItem {
   job_id: string | null
   aging_job_id: string | null
   error: string | null
+  /** The report's Issues cell: one line per ERROR or CRITICAL issue. */
+  issues: string | null
+  /** The report's Analysis Summary cell: each issue explained under the same number. */
   summary: string | null
   correlation: Record<string, unknown>
 }

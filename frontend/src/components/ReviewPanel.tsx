@@ -98,7 +98,7 @@ export function ReviewPanel({ jobId, finding }: { jobId: string; finding: Findin
               False positive
             </button>
           </div>
-          <input
+          <input name="review_note"
             className="input text-small"
             placeholder="Note (optional)"
             value={note}
@@ -147,7 +147,7 @@ export function ReviewPanel({ jobId, finding }: { jobId: string; finding: Findin
                 onChange={(next) => setScope(next as 'rendition' | 'every')}
                 ariaLabel="Acknowledgement scope"
               />
-              <input
+              <input name="ack_note"
                 className="input text-small"
                 placeholder="Why it is accepted (required)"
                 value={ackNote}
@@ -155,7 +155,7 @@ export function ReviewPanel({ jobId, finding }: { jobId: string; finding: Findin
                 maxLength={2000}
               />
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <select name="ack_expires"
                   className="input w-auto py-1 text-small"
                   value={expires ?? ''}
                   onChange={(e) => setExpires(e.target.value ? Number(e.target.value) : null)}

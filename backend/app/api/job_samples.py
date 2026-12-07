@@ -21,14 +21,12 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections.abc import Iterable
-from typing import Any, TypeVar
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import PlayerSample, PlaylistSample, SegmentSample, VirtualBufferSample
-
-T = TypeVar("T")
 
 # What one request will return per series before thinning kicks in. Enough for a week to read
 # at a glance; the raw rows stay in the database for anyone who needs them.
@@ -64,7 +62,7 @@ def declared_bandwidth(variants: Iterable[str]) -> dict[str, int | None]:
     return rates
 
 
-def thin(rows: list[T], max_points: int) -> list[T]:
+def thin[T](rows: list[T], max_points: int) -> list[T]:
     """Every Nth row, keeping the first and the last.
 
     Even thinning rather than clever thinning: the charts draw timing, status and sequence

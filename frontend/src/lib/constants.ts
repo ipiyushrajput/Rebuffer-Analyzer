@@ -22,7 +22,20 @@ export function isTerminal(status: string | undefined | null): boolean {
 }
 
 /** How often a tab re-reads work that is actually in flight. */
-export const LIVE_POLL_MS = 4000
+// 10 s: every poll crosses the shared load balancer, and a running job's list changes slowly.
+export const LIVE_POLL_MS = 10_000
+
+/**
+ * Bulk analysis is hidden from users for now: its tab leaves the rail and CASCADA Data offers no
+ * hand-off to it. The backend and the tab's code stay; turning this back on restores both.
+ */
+export const BULK_ENABLED = false
+
+/**
+ * How often the rail re-reads /api/health: once an hour. The query also refetches when the
+ * tab regains focus, so a badge is never an hour stale after a break.
+ */
+export const HEALTH_POLL_MS = 60 * 60 * 1000
 
 export const REBUFFER_RATIO_THRESHOLD_DEFAULT = 0.25
 

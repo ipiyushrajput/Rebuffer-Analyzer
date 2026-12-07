@@ -77,7 +77,8 @@ def test_the_readme_names_the_deployment_ports_and_the_reserved_one() -> None:
     assert "8010" in readme
     assert "8080" in readme
     assert "8001" in readme, "the README must record that 8001 belongs to Metanalyser"
-    assert "107.109.131.68" in readme
+    for env in ("local", "dev", "stg", "prd"):
+        assert f"`{env}`" in readme, f"the README must state what RBA_ENV={env} serves"
 
 
 def test_no_committed_file_carries_an_ai_attribution_line() -> None:

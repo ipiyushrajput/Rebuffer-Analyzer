@@ -24,7 +24,7 @@ from app.db import session as db_session
 from app.db.models import BulkItem
 from app.db.models import Job as JobRow
 from app.db.paging import newest_rows, sorted_rows
-from app.jobs import purge
+from app.jobs import lease, purge
 from app.jobs.manager import JobHandle, job_manager
 from app.reports import service
 
@@ -146,6 +146,8 @@ async def create_job(
     }
     job_manager.jobs[parent.id] = parent
     await job_manager._persist_job(parent)
+    # The batch runs on this instance: its lease keeps another instance from taking it over.
+    await lease.acquire(parent.id)
 
     async with db_session.session_scope() as db:
         for row in valid:
@@ -192,6 +194,9 @@ async def _run_bulk(
     async def analyse(row: parsers.BulkRow) -> None:
         nonlocal completed
         async with semaphore:
+            if parent.stop_requested:
+                # Stopped, here or from another instance: no further channel is started.
+                return
             child = await job_manager.submit(
                 job_type="bulk",
                 playback_url=row.playback_url,
@@ -228,7 +233,10 @@ async def _run_bulk(
         parent.error = f"{type(exc).__name__}: {exc}"
     finally:
         parent.finished_at = dt.datetime.now(dt.UTC)
+        if parent.stop_requested and parent.status == "COMPLETED":
+            parent.status = "CANCELLED"
         await job_manager._persist_job(parent)
+        await lease.release(parent.id)
         try:
             children = job_manager.children(parent.id)
             summary = await _build_rows(parent.id, children)
@@ -315,6 +323,8 @@ async def _stored_batches(limit: int) -> list[dict[str, Any]]:
             order_by=(JobRow.created_at.desc(),),
             limit=limit,
         )
+        going = purge.deleting()
+        rows = [row for row in rows if row.id not in going]
         ids = [row.id for row in rows]
         # How far each batch got, counted from its own item rows rather than from a counter
         # held in memory: the items are what the run actually wrote down.
@@ -406,7 +416,10 @@ async def read_job(job_id: str) -> dict[str, Any]:
 
 @router.delete("/jobs/{job_id}")
 async def cancel_job(
-    job_id: str, purge_record: bool = Query(default=False, alias="purge")
+    job_id: str,
+    purge_record: bool = Query(default=False, alias="purge"),
+    # Injected by FastAPI; None when a test or another module calls this directly.
+    response: Response = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     """Stop a running batch, or with `?purge=true` delete a finished one and every run in it."""
     if purge_record:
@@ -418,14 +431,22 @@ async def cancel_job(
             raise HTTPException(
                 status_code=409, detail="This bulk analysis is still running. Stop it first."
             )
-        purged = await purge.purge_batch(job_id)
+        purged = await purge.purge_within_budget(job_id, lambda: purge.purge_batch(job_id))
         if purged is None:
             raise HTTPException(status_code=404, detail="Bulk job not found")
         _bulk_tasks.pop(job_id, None)
+        if not isinstance(purged, purge.Purged):
+            if response is not None:
+                response.status_code = 202
+            return {"deleted": True, "pending": True, "id": job_id}
         return {"deleted": True, "id": job_id, **purged.as_dict()}
     parent = job_manager.get(job_id)
     if parent is None:
-        raise HTTPException(status_code=404, detail="Bulk job not found")
+        # Running on another instance: ask its owner to stop the batch and every channel run.
+        if not await _request_batch_stop(job_id):
+            raise HTTPException(status_code=404, detail="Bulk job not found")
+        return {"id": job_id, "status": "CANCELLING", "stop_requested": True}
+    parent.stop_requested = True
     for child in job_manager.children(job_id):
         await job_manager.cancel(child.id)
     task = _bulk_tasks.get(job_id)
@@ -481,6 +502,7 @@ async def download_consolidated(job_id: str, fmt: str) -> Response:
 
 
 @router.get("/jobs/{job_id}/reports.zip")
+@router.get("/jobs/{job_id}/files/reports")  # no extension: SMS's load balancer owns `.zip`
 async def download_bundle(job_id: str) -> Response:
     """Every per-channel report plus the consolidated one, as a ZIP from the database."""
     report = await _bulk_report(job_id)
@@ -493,3 +515,17 @@ async def download_bundle(job_id: str) -> Response:
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="bulk-{job_id[:8]}.zip"'},
     )
+
+
+async def _request_batch_stop(job_id: str) -> bool:
+    """Write a stop request on a batch run elsewhere, and on each of its channel runs."""
+    async with db_session.session_scope() as db:
+        children = (
+            (await db.execute(select(JobRow.id).where(JobRow.parent_job_id == job_id)))
+            .scalars()
+            .all()
+        )
+    asked = await lease.request_stop(job_id)
+    for child in children:
+        asked = await lease.request_stop(child) or asked
+    return asked

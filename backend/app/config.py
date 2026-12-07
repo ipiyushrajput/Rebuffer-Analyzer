@@ -6,12 +6,13 @@ read it from `Thresholds` so the Settings tab can change behaviour without a cod
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -272,6 +273,50 @@ class Thresholds(BaseModel):
     segment_retry_backoff_s: float = 0.5
 
 
+@dataclass(frozen=True)
+class Environment:
+    """One deployment: the origin its UI is served from and whether SMS logs visitors in."""
+
+    name: str
+    origin: str
+    login_required: bool
+    cors_origins: tuple[str, ...]
+
+
+# Domains are not secrets, so they live here; `.env` names the row and can override a value.
+ENVIRONMENTS: dict[str, Environment] = {
+    "local": Environment(
+        "local",
+        "http://127.0.0.1:5173",
+        False,
+        (
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "http://127.0.0.1:8080",
+            "http://localhost:8080",
+        ),
+    ),
+    "dev": Environment(
+        "dev",
+        "https://dev-sridce.samsungcloud.tv",
+        True,
+        ("https://dev-sridce.samsungcloud.tv",),
+    ),
+    "stg": Environment(
+        "stg",
+        "https://stg-sridce.samsungcloud.tv",
+        True,
+        ("https://stg-sridce.samsungcloud.tv",),
+    ),
+    "prd": Environment(
+        "prd",
+        "https://sridtvplus-sms.samsungcloud.tv",
+        True,
+        ("https://sridtvplus-sms.samsungcloud.tv",),
+    ),
+}
+
+
 class Settings(BaseSettings):
     """Process configuration. Values come from `backend/.env`, which is git-ignored."""
 
@@ -290,10 +335,31 @@ class Settings(BaseSettings):
     db_name: str = Field(default="rba")
     db_table_prefix: str = Field(default="")
 
-    rba_host: str = "0.0.0.0"
+    # Where this deployment runs: local, dev, stg or prd (`ENVIRONMENTS` below). It decides
+    # the site's origin, whether the SMS login is checked, and where a refused visitor is sent.
+    rba_env: str = "local"
+    rba_host: str = "127.0.0.1"
     rba_port: int = 8010
+    # Overrides of the environment's own values; empty takes the table's.
     rba_public_origin: str = ""
-    rba_cors_origins: str = "http://107.109.131.68:8080,http://localhost:5173"
+    rba_cors_origins: str = ""
+
+    # The SMS login (`app/auth.py`). The check forwards the visitor's own SMS cookie, so no
+    # credential of ours is involved; the base URL overrides the environment's SMS origin.
+    rba_sms_base_url: str = ""
+    rba_sms_cookie_name: str = "cnamet"
+    rba_sms_verify_path: str = "/sms/v1/auth/isAuthenticated"
+    rba_sms_timeout_s: float = 10.0
+    # isAuthenticated reads the token from this header as well as the cookie, and refuses
+    # (403) a call without it or without the `Menu` header SMS's own pages send.
+    rba_sms_token_header: str = "X-Access-Token"
+    rba_sms_menu: str = "Login"
+    # A token is trusted until its own `exp`; one without a readable `exp` for this long.
+    rba_sms_auth_fallback_s: int = 4 * 3600
+    # Re-ask SMS sooner than `exp` (seconds); 0 keeps a verdict until the token expires.
+    rba_sms_auth_max_cache_s: int = 0
+    # How long a token SMS refused is refused without asking again.
+    rba_sms_auth_refused_cache_s: int = 60
 
     rba_data_dir: Path = BACKEND_ROOT / "var"
     rba_reports_dir: Path = BACKEND_ROOT / "var" / "reports"
@@ -302,17 +368,27 @@ class Settings(BaseSettings):
     # Where a rendered report lives: "database" keeps the bytes in the reports table and
     # writes nothing to disk; "both" also mirrors a copy into RBA_REPORTS_DIR. Evidence and
     # bulk archives are built in memory and streamed either way.
-    rba_report_storage: str = "database"
+    # "storage" puts the bytes in object storage (RBA_STORAGE_BACKEND) and keeps the row as the
+    # index, which is what production uses.
+    # "auto" (the default): "storage" outside RBA_ENV=local, so a deployed instance keeps no
+    # report bytes in MySQL, and "database" on a developer's machine.
+    rba_report_storage: str = "auto"
 
     rba_max_concurrent_jobs: int = 20
     rba_bulk_default_concurrency: int = 5
     rba_per_host_connections: int = 8
-    rba_sample_retention_days: int = 30
+    # How long everything a run, a batch or a scan leaves is kept: the run and its findings,
+    # samples, poll log, reports, recordings and archives, batches, CASCADA samples — in the
+    # database, on local disk, and in object storage. Settings → Preferences can change it at
+    # runtime (`app/jobs/retention.py::retention_days`).
+    rba_retention_days: int = 30
+    # Optional overrides, 0 = RBA_RETENTION_DAYS. `sample` is the raw measurements and an
+    # ordinary poll; `pinned` is what a finding or an incident points at.
+    rba_sample_retention_days: int = 0
     # The poll log: every playlist fetch of every run, bodies compressed and stored once per
-    # distinct content. Ordinary polls follow the sample retention; a poll a finding fired on
-    # or an incident spanned is pinned and kept this long.
+    # distinct content. A poll a finding fired on or an incident spanned is pinned.
     rba_manifest_log: bool = True
-    rba_pinned_retention_days: int = 180
+    rba_pinned_retention_days: int = 0
 
     # Stream recordings: segment files written to disk, the one thing the analyzer host
     # keeps, because video does not belong in a database row. Bounded by a quota and purged
@@ -322,6 +398,52 @@ class Settings(BaseSettings):
     rba_recordings_quota_gb: float = 200.0
 
     rba_log_level: str = "INFO"
+
+    # Object storage for what a run produces as files: report bytes, recordings and the
+    # archives a finished run leaves (network log, evidence, recording). "local" writes them
+    # under RBA_STORAGE_DIR, for development; "s3" writes them to RBA_S3_BUCKET, laid out one
+    # folder per channel (`app/storage/keys.py`). Credentials come from the IAM role the host
+    # runs as — never from this file. Downloads go through the CloudFront distribution in
+    # RBA_CDN_BASE_URL when one is set, signed when RBA_CDN_KEY_PAIR_ID is set.
+    rba_storage_backend: str = "local"
+    rba_storage_dir: Path = BACKEND_ROOT / "var" / "storage"
+    rba_s3_bucket: str = ""
+    rba_s3_prefix: str = ""
+    rba_s3_region: str = ""
+    # Only for an S3-compatible endpoint (MinIO in a test rig); empty for AWS.
+    rba_s3_endpoint_url: str = ""
+    rba_cdn_base_url: str = ""
+    rba_cdn_key_pair_id: str = ""
+    # A path to the CloudFront signing key (PEM) on this host, never the key itself.
+    rba_cdn_private_key: str = ""
+    rba_cdn_url_ttl_s: int = 3600
+    # Off: every download is read from storage and streamed by this server, so the browser only
+    # ever sees this deployment's own address and the CloudFront domain is never exposed. On:
+    # a download is answered with a redirect to a (signed) CloudFront URL, which keeps large
+    # files off the load balancer but shows the browser the CDN's address.
+    rba_cdn_downloads: bool = False
+    # A realtime or aging run files its HTML and PDF report in the Reports tab when it ends.
+    rba_auto_reports: bool = True
+    # Write a finished run's network log, evidence and recording archives to storage, so a
+    # download is a file in the bucket rather than an archive rebuilt on request.
+    rba_archive_artifacts: bool = True
+
+    # Database connection pool. Every running job writes samples through it, so it is sized
+    # for RBA_MAX_CONCURRENT_JOBS plus the API, not left at the driver's default of five.
+    rba_db_pool_size: int = 20
+    rba_db_max_overflow: int = 20
+    rba_db_pool_timeout_s: float = 30.0
+
+    # Running more than one instance: a job is run by the instance holding its lease, renewed
+    # every third of this period. A lease that lapses — its instance stopped — is taken over by
+    # another instance, which resumes the job. Empty instance id means hostname and process id.
+    rba_instance_id: str = ""
+    rba_job_lease_s: int = 60
+
+    # Encrypts the secrets operators store through the Settings tab (the CASCADA session, the
+    # alert webhook) before they reach the settings table. A Fernet key; generate one with
+    # `python -m app.cli secret-key`. Empty stores them as they are.
+    rba_secrets_key: str = ""
 
     # CASCADA. The session cookies belong in `backend/.env`, never in git; `.env.example`
     # carries the names with empty values. An operator can paste a session in the Settings
@@ -334,6 +456,37 @@ class Settings(BaseSettings):
     # still served whole.
     cascada_row_limit_margin: int = 600
     cascada_timeout_s: float = 60.0
+
+    # The channel catalogue. `dataplus` or `osb`; the value stored in Settings → Catalogue
+    # outranks this one (`app/tvplus/sources.py`). OSB is read with a short-lived atoken that
+    # the token service issues against a service key: the key is a credential and belongs in
+    # `backend/.env` only, never in git. The device values are the fixed ones the content-list
+    # endpoint expects from a server-side caller, not secrets. `orb` is read as `osb`, the
+    # name an earlier build mistakenly used.
+    rba_catalogue_source: str = "osb"
+    rba_osb_token_url: str = "https://sas-token.samsungqbe.com/sas/dummy/atoken"
+    rba_osb_service_id: str = "sms"
+    # RBA_ORB_SERVICE_KEY is the name an earlier build read; a .env still carrying it works.
+    rba_osb_service_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("rba_osb_service_key", "rba_orb_service_key"),
+    )
+    rba_osb_token_expiry_minutes: int = 30
+    # The content list names the schedule zips; the latest one holds every channel. New keys
+    # on purpose: an older .env pins RBA_ORB_US_URL / RBA_ORB_EU_URL to the retired endpoint.
+    rba_osb_us_content_url: str = (
+        "https://osb-ussvc-v2.samsungqbe.com/ontv/connected/channel/v2/all_content_list"
+    )
+    rba_osb_eu_content_url: str = (
+        "https://osb-eusvc-v2.samsungqbe.com/ontv/connected/channel/v2/all_content_list"
+    )
+    rba_osb_caller: str = "slive-provider-daemon"
+    rba_osb_duid: str = "1234"
+    rba_osb_smarttvclient: str = "abc"
+    rba_osb_cache_control: str = "true"
+    rba_osb_timeout_s: float = 30.0
+    # The largest schedule JSON a zip may unpack to; a bigger member is refused unread.
+    rba_osb_schedule_max_bytes: int = 200 * 1024 * 1024
 
     # DRM. The CPIX credentials are a filesystem path or an HTTPS URL, never key material:
     # `.env.example` carries the names with empty values, and an operator sets them either
@@ -351,8 +504,36 @@ class Settings(BaseSettings):
     drm_license_url: str = ""
 
     @property
+    def environment(self) -> Environment:
+        """This deployment's row of `ENVIRONMENTS`; an unknown name is refused at startup."""
+        name = self.rba_env.strip().lower()
+        if name not in ENVIRONMENTS:
+            choices = ", ".join(ENVIRONMENTS)
+            raise ValueError(f"RBA_ENV={self.rba_env!r}; expected one of {choices}.")
+        return ENVIRONMENTS[name]
+
+    @property
+    def site_origin(self) -> str:
+        """The origin the UI is served from, e.g. https://dev-sridce.samsungcloud.tv."""
+        return (self.rba_public_origin.strip() or self.environment.origin).rstrip("/")
+
+    @property
+    def sms_origin(self) -> str:
+        return (self.rba_sms_base_url.strip() or self.environment.origin).rstrip("/")
+
+    @property
+    def login_required(self) -> bool:
+        return self.environment.login_required
+
+    @property
+    def login_url(self) -> str:
+        """Where a visitor without a valid SMS login is sent: the SMS home page."""
+        return f"{self.sms_origin}/"
+
+    @property
     def cors_origins(self) -> list[str]:
-        return [o.strip() for o in self.rba_cors_origins.split(",") if o.strip()]
+        configured = [o.strip() for o in self.rba_cors_origins.split(",") if o.strip()]
+        return configured or list(self.environment.cors_origins)
 
     @property
     def database_url(self) -> str:
@@ -393,14 +574,35 @@ class Settings(BaseSettings):
         return f"{self.db_table_prefix}{base}"
 
     @property
+    def report_storage(self) -> str:
+        """Where report bytes go, with `auto` resolved for this environment."""
+        chosen = self.rba_report_storage.strip().lower()
+        if chosen in ("", "auto"):
+            return "database" if self.environment.name == "local" else "storage"
+        return chosen
+
+    @property
     def reports_on_disk(self) -> bool:
         """True when a rendered report is also mirrored into RBA_REPORTS_DIR."""
-        return self.rba_report_storage.lower() in ("disk", "both")
+        return self.report_storage in ("disk", "both")
+
+    @property
+    def sample_retention_days(self) -> int:
+        return self.rba_sample_retention_days or self.rba_retention_days
+
+    @property
+    def pinned_retention_days(self) -> int:
+        return self.rba_pinned_retention_days or self.rba_retention_days
 
     @property
     def reports_in_database(self) -> bool:
         """True when the report bytes are stored in the reports table."""
-        return self.rba_report_storage.lower() in ("database", "db", "both", "")
+        return self.report_storage in ("database", "db", "both")
+
+    @property
+    def reports_in_storage(self) -> bool:
+        """True when the report bytes go to object storage (local or S3)."""
+        return self.report_storage in ("storage", "s3", "object")
 
 
 @lru_cache(maxsize=1)

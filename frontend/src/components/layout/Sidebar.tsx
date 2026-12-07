@@ -22,6 +22,7 @@ import {
   IconSettings,
   IconTrend,
 } from '../ui/icons'
+import { BULK_ENABLED } from '../../lib/constants'
 
 export type TabId =
   | 'realtime'
@@ -34,7 +35,7 @@ export type TabId =
   | 'reports'
   | 'settings'
 
-const NAV: { id: TabId; label: string; Icon: (p: { size?: number }) => JSX.Element }[] = [
+const ALL_NAV: { id: TabId; label: string; Icon: (p: { size?: number }) => JSX.Element }[] = [
   { id: 'realtime', label: 'Realtime', Icon: IconRealtime },
   { id: 'catalogue', label: 'All channels', Icon: IconGlobe },
   { id: 'cascada', label: 'CASCADA Data', Icon: IconTrend },
@@ -45,6 +46,8 @@ const NAV: { id: TabId; label: string; Icon: (p: { size?: number }) => JSX.Eleme
   { id: 'reports', label: 'Reports', Icon: IconReports },
   { id: 'settings', label: 'Settings', Icon: IconSettings },
 ]
+
+const NAV = ALL_NAV.filter((item) => item.id !== 'bulk' || BULK_ENABLED)
 
 const STORAGE_KEY = 'rba.rail.collapsed'
 

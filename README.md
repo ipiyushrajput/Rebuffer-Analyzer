@@ -151,34 +151,41 @@ each incident, the thresholds used, the risk-score formula and a glossary.
 
 ## Quick start
 
-Python 3.11+ and Node 20+ are the only prerequisites. ffmpeg is optional — without it the
+Python 3.12+ and Node 20+ are the only prerequisites. ffmpeg is optional — without it the
 decode-error and quality detectors do not run and every other check does. Full instructions,
 including the `.env` file and the troubleshooting list, are in
 [`docs/SETUP.md`](docs/SETUP.md).
 
-**Linux and macOS**
+**Ubuntu (and macOS)**
 
 ```bash
+sudo deploy/prereqs-ubuntu.sh           # Ubuntu only: Python 3.12+, Node 22, nginx 1.30.7, ffmpeg
 make install                            # backend venv + frontend node_modules
 cp backend/.env.example backend/.env    # fill in DB_*, or set DB_ENGINE=sqlite
-make dev                                # backend on :8010, frontend on :5173
+make migrate                            # create or upgrade the schema
+make dev                                # backend on :8010, UI on http://localhost:5173/streamlens/
 ```
+
+On Ubuntu 22.04, whose `python3` is 3.10, use `make install PYTHON=python3.12`.
 
 **Windows**
 
 ```powershell
 .\deploy\windows\setup.cmd -Dev         # venv, backend, Playwright, node_modules, .env
-.\deploy\windows\rba.cmd dev            # backend on :8010, frontend on :5173
+.\deploy\windows\rba.cmd dev            # backend on :8010, UI on http://localhost:5173/streamlens/
 ```
 
-`rba.cmd` is the Makefile's counterpart — `dev`, `serve`, `build`, `test`, `lint`, `rules`,
-`analyse`, `clean`, `help`. `serve` builds the bundle and serves it on :8080 next to the
+`rba.cmd` is the Makefile's counterpart, target for target — `dev`, `backend`, `frontend`,
+`serve`, `build`, `test`, `lint`, `rules`, `migrate`, `analyse`, `diagnose`, `clean`, `help`. `serve` builds the bundle and serves it on :8080 next to the
 backend, which is the Windows stand-in for nginx. Neither script changes the machine's
 execution policy, and both refuse port 8001.
 
 Headless, without the UI:
 
 ```bash
+make analyse URL="https://cdn.example/live/ch1/master.m3u8" ARGS="--duration 5m --html out.html --pdf out.pdf"
+
+# or from the venv
 cd backend
 .venv/bin/python -m app.cli analyse "https://cdn.example/live/ch1/master.m3u8" \
     --duration 5m --html out.html --pdf out.pdf
@@ -194,7 +201,7 @@ per rendition, the HTTP status, how many segments the playlist listed, how many 
 sampled, and any handler failure with its traceback:
 
 ```bash
-.venv/bin/python -m app.cli diagnose "https://cdn.example/live/ch1/master.m3u8"
+make diagnose URL="https://cdn.example/live/ch1/master.m3u8"
 ```
 
 ```powershell
@@ -207,15 +214,35 @@ into a monitoring cron — or a Windows scheduled task — without further glue.
 With Docker, on either platform:
 
 ```bash
-make up             # backend :8010, frontend :8080
+make up             # backend :8010, UI at http://localhost:8080/streamlens/
 ```
 
-## Deployment on 107.109.131.68
+## Deployment
+
+One variable in `backend/.env` says where an installation runs, and everything that differs
+between environments follows from it:
+
+| `RBA_ENV` | UI | Login |
+|---|---|---|
+| `local` (default) | `http://127.0.0.1:5173/streamlens/` (dev), `:8080` (serve) | none |
+| `dev` | `https://dev-sridce.samsungcloud.tv/streamlens/` | SMS |
+| `stg` | `https://stg-sridce.samsungcloud.tv/streamlens/` | SMS |
+| `prd` | `https://sridtvplus-sms.samsungcloud.tv/streamlens/` | SMS |
+
+Outside `local`, StreamLens has no login of its own: it opens from SMS, and every request under
+`/streamlens/` — the page, its assets, the API and the WebSockets — needs the SMS login cookie
+(`cnamet`). nginx asks the backend (`auth_request`), the backend asks SMS
+(`POST /sms/v1/auth/isAuthenticated`) once per login and trusts the answer until the token
+expires (an SMS logout does not revoke it), and a visitor without a valid login is sent to
+the SMS sign-in page. A request that changes something from another site's page is refused,
+since the cookie carries no `SameSite`. Only
+`/streamlens/healthz` is open, for the load balancer. See
+[`docs/SETUP.md`](docs/SETUP.md#sms-login).
 
 | Service | Port |
 |---|---|
 | Backend (uvicorn) | **8010** |
-| Frontend (nginx, reverse-proxies `/api` and `/ws`) | **8080** |
+| Frontend (nginx: the UI at `/streamlens/`, reverse-proxies `/streamlens/api` and `/streamlens/ws`) | **8080** |
 | *Reserved — never used by RBA* | 8001 (existing Metanalyser backend) |
 
 Check the host before binding:
@@ -227,24 +254,53 @@ ss -ltnp | grep -E ':(8010|8080)\b'
 If either port is taken, take the next free one and record it here and in `backend/.env`.
 `deploy/install.sh` performs this check itself and stops rather than binding over something.
 
-Frontend build variables:
+The UI is served **under `/streamlens/`** — `http://<frontend>:8080/streamlens/`, or
+`https://dev.samsungtv/streamlens/` inside an existing site — and never takes `/`. The page calls
+`/streamlens/api` and `/streamlens/ws` on whatever address served it. nginx forwards both to the
+backend, which serves `/api` and `/ws` unprefixed. Backend health is `…/streamlens/health`;
+frontend liveness for a load balancer is `…/streamlens/healthz`.
 
-```
-VITE_API_BASE=http://107.109.131.68:8080/api
-VITE_WS_BASE=ws://107.109.131.68:8080/ws
-```
-
-Without Docker:
+**On Ubuntu (22.04 / 24.04), without Docker** — the full walk-through, with upgrades,
+backups, the firewall and troubleshooting, is in
+[`docs/SETUP.md`](docs/SETUP.md#ubuntu--production-server):
 
 ```bash
-sudo deploy/install.sh      # venv, migrations, frontend build, systemd unit, nginx site
+sudo git clone https://github.com/ipiyushrajput/Rebuffer-Analyzer.git /srv/streamlens
+cd /srv/streamlens
+sudo deploy/prereqs-ubuntu.sh           # Python 3.12+, Node 22, nginx 1.30.7, ffmpeg, rsync, mysql-client
+sudo deploy/install.sh                  # /opt/rba: venv, Chromium, migrations, bundle, systemd, nginx
+sudo nano /opt/rba/backend/.env         # DB_*, storage, secrets — then:
+sudo deploy/install.sh                  # migrations + restart with the settings
+
+curl -s http://127.0.0.1:8010/api/health
+curl -s http://127.0.0.1:8080/streamlens/healthz   # open; /streamlens/health needs the SMS login outside local
+sudo systemctl status rba-backend
 journalctl -u rba-backend -f
 ```
 
-The systemd unit runs a **single worker on purpose**: jobs are held in process and resumed
-from the database on restart, so a second worker would run each aging job twice. It caps
-memory at 6 GB, which holds the 20 concurrent aging jobs the analyzer is sized for with
-room to spare — the figure the load test in `backend/tests/test_load.py` measures against.
+Frontend and backend on **separate machines** (TCP 8010 open from the frontend machine to the
+backend machine, see [`docs/INFRA_REQUEST.md`](docs/INFRA_REQUEST.md) §0):
+
+```bash
+sudo deploy/install.sh --role backend                                   # backend machine
+sudo deploy/install.sh --role frontend --backend 10.0.0.5:8010          # frontend machine
+sudo deploy/install.sh --role frontend --backend 10.0.0.5:8010 --snippet-only
+#   ^ inside a site that already owns `/`: then add
+#     `include /etc/nginx/snippets/streamlens.conf;` to that site's server block
+```
+
+Upgrading is `git pull && sudo deploy/install.sh`: a re-run keeps `.env`, the venv, the data
+and the database, and replaces the code and the bundle.
+
+**On Windows**, `deploy\windows\rba.cmd serve` builds the bundle and serves it at
+`http://localhost:8080/streamlens/` next to the backend; register it as a startup task to run it unattended (see
+[`docs/SETUP.md`](docs/SETUP.md#running-it-unattended)).
+
+The systemd unit runs a **single worker on purpose**: a realtime run and its WebSocket live
+in the process that started it. To run more, add instances behind the load balancer; job
+leases keep each job on one of them. It caps memory at 6 GB, which holds the 20 concurrent
+aging jobs the analyzer is sized for with room to spare — the figure the load test in
+`backend/tests/test_load.py` measures against.
 
 ## Database
 
@@ -298,7 +354,9 @@ there. `RBA_REPORT_STORAGE` decides where they go:
 
 | Value | Behaviour |
 |---|---|
-| `database` | The bytes go in the table and nothing is written to the host. **The default.** |
+| `auto` | **The default.** `storage` outside `RBA_ENV=local`, `database` on a dev machine. |
+| `storage` | Object storage (S3 in production, `/var/lib/rba/storage` otherwise); the row is the index. Keeps report bytes out of MySQL. |
+| `database` | The bytes go in the table. |
 | `both` | The database, plus a mirrored copy in `RBA_REPORTS_DIR`. |
 | `disk` | Files only, as builds before this behaved. |
 
@@ -362,9 +420,21 @@ Interactive documentation is served at `/api/docs`.
 
 ### All channels
 
-The TV Plus channel list for one country and environment, fetched by the backend rather than
-the browser: the catalogue sends no CORS headers, and the country-to-`dbconnect` mapping
-belongs on the server. `today` is the date the operator pressed Search, and every later page
+The TV Plus channel list for one country, fetched by the backend rather than the browser
+from one of two catalogues, chosen in **Settings → Fetch profile → Channel catalogue**. The
+choice also applies to CASCADA scans and automated batches.
+
+| | OSB (default) | Dataplus |
+|---|---|---|
+| Calls | A fresh `atoken` from `sas-token.samsungqbe.com`, the country's `all_content_list` from `osb-ussvc-v2` (US region) or `osb-eusvc-v2` (EU region) `.samsungqbe.com`, then the schedule zip with the latest start time | One request per page to `tvp-prd-us.samsungdataplus.net` |
+| Environment | None: one catalogue | PRD or STG (`dbconnect`) |
+| Paging | The whole country in one reply, paged by StreamLens in 100s | 100 per page from the origin |
+| Fields used | `service_id`, `name`, the first `content_uri`, `drm` (DRM column and filter); no channel number | `SVC_ID`, `SVC_NAME`, `CNTN_URI`, `CHN_NUM` |
+| Needs | `RBA_OSB_SERVICE_KEY` in `backend/.env` | Network route to Dataplus (allowlisted IPs) |
+
+OSB's service key is a credential and lives only in `backend/.env`. The token is never
+logged, never put in a URL and never sent to the page. Both sources are read on the server:
+the catalogues send no CORS headers, and the country mapping belongs there. `today` is the date the operator pressed Search, and every later page
 repeats it so paging stays inside one search. Playback URLs arrive with the
 `|COMPONENT=HLS` routing marker removed, in both its raw and percent-encoded spellings.
 
@@ -379,8 +449,9 @@ seeing, not a row to drop. Column positions are read from the response's own `me
 block rather than from the order the fields arrive in.
 
 Countries are grouped by the data set they read: **Group A** (AU, BR, CA, IN, KR, MX, NZ,
-TH, US, PH, SG) and **Group B** (AT, BE, DE, DK, FI, FR, IE, IT, LU, NL, NO, PT, ES, SE, CH,
-GB, EG, SA, AE). Adding a country or moving an environment is one edit in
+TH, US, PH, SG), OSB's US region, and **Group B** (AT, BE, DE, DK, FI, FR, IE, IT, LU, NL,
+NO, PT, ES, SE, CH, GB, EG, SA, AE), OSB's EU region. OSB also serves CO, CL, PE and AR,
+which Dataplus does not list. Adding a country or moving an environment is one edit in
 `backend/app/tvplus/catalogue.py`.
 
 ### CASCADA Data
@@ -567,7 +638,20 @@ every one of them is above threshold.
 
 **The report** is written as a table, the same way the CASCADA reports are: `Channel Name`,
 `Service ID`, `Country`, `Avg Rebuffering Ratio (7 days)` labelled from the window actually
-used, `Week [start date - end date]`, `Analysis Summary`. A workbook carries the
+used, `Week [start date - end date]`, `Issues`, `Analysis Summary`.
+
+The last two columns are written for the content partner the report goes to:
+- **Content.** Only ERROR and CRITICAL findings appear, with no rule identifiers and nothing
+  about spikes or aging. A rule that fired on several renditions is listed once.
+- **`Issues`** has one line per defect, worst first: `Issue 1 - <title>`.
+- **`Analysis Summary`** explains each one under the same number, with the rule's root cause
+  followed by the measured evidence. It is the sentence the analysis report leads with.
+- **Exclusions.** The rules in `report_excluded_rules` (Settings → Automated batches) are left
+  out of both cells. By default these are MED-004 *Live playlist is stale*, MED-014
+  *Media playlist left the LIVE state* and MED-016 *Segment URI changed for an unchanged
+  media sequence number*. They are still measured and shown in the analysis itself.
+
+A workbook carries the
 above-threshold channels, the channels that failed with the reason, the spike-to-aging
 correlation, and an `about` sheet with the window, the threshold and the settings the batch
 ran with. Reports live in `reports.content` like every other report, so a second analyzer
@@ -649,6 +733,12 @@ and primitives in `frontend/src/components/ui/`.
   HLSAnalyzer, Qosifire, the Dolby Stream Validator, the Akamai Stream Validator and
   THEOplayer Inspect Stream, with out-of-scope rows carrying their reason. A test fails if
   the matrix names a rule that no longer exists.
+- [`docs/PRODUCTION_DEPLOYMENT.md`](docs/PRODUCTION_DEPLOYMENT.md) — production: several
+  instances behind a load balancer, MySQL, S3 behind CloudFront, operations and verification.
+- [`docs/INFRA_REQUEST.md`](docs/INFRA_REQUEST.md) — what to ask the infrastructure team for,
+  and the values they send back.
+- [`docs/FALSE_POSITIVE_AUDIT.md`](docs/FALSE_POSITIVE_AUDIT.md) — every rule's standing on
+  false positives.
 - [`CLAUDE.md`](CLAUDE.md) — conventions, commands and the project's non-negotiables.
 
 ## Development
@@ -657,6 +747,12 @@ and primitives in `frontend/src/components/ui/`.
 make test      # pytest + vitest
 make lint      # ruff, ruff format, mypy, eslint, tsc
 make rules     # regenerate docs/RULES.md
+```
+
+```powershell
+.\deploy\windows\rba.cmd test
+.\deploy\windows\rba.cmd lint
+.\deploy\windows\rba.cmd rules
 ```
 
 Tests run against a **fault-injecting fixture origin**: a pure-Python TS muxer and playlist

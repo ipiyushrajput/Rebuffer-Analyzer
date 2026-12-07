@@ -104,7 +104,7 @@ export function AlertsPanel() {
           <input
             id="alert-origin"
             className="input-mono"
-            placeholder="http://107.109.131.68:8080"
+            placeholder="https://dev-sridce.samsungcloud.tv/streamlens"
             value={draft.public_origin}
             onChange={(e) => setDraft({ ...draft, public_origin: e.target.value })}
             spellCheck={false}
@@ -139,6 +139,7 @@ export function AlertsPanel() {
             className="h-4 w-4 accent-brand-600"
             checked={draft.enabled}
             onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+            name="alerts_enabled"
           />
           Send alerts
         </label>

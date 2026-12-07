@@ -27,16 +27,32 @@ PAGE_SIZE = 100
 ENVIRONMENTS = ("PRD", "STG")
 
 
+# The catalogue sources (`app/tvplus/sources.py`). Each country names the ones that serve it.
+DATAPLUS = "dataplus"
+OSB = "osb"
+BOTH = (OSB, DATAPLUS)
+
+
 @dataclass(frozen=True, slots=True)
 class Country:
-    """One selectable country and the data set its channels come from."""
+    """One selectable country, the data set its channels come from, and who serves it.
+
+    `group` is Dataplus's split and OSB's region at once: group A countries are read from
+    OSB's US endpoint, group B from its EU endpoint.
+    """
 
     code: str
     name: str
     group: str
+    sources: tuple[str, ...] = BOTH
 
-    def as_dict(self) -> dict[str, str]:
-        return {"code": self.code, "name": self.name, "group": self.group}
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "name": self.name,
+            "group": self.group,
+            "sources": list(self.sources),
+        }
 
 
 # Group A and Group B read different data sets, so each has its own dbconnect pair.
@@ -46,13 +62,17 @@ GROUP_DBCONNECT: dict[str, dict[str, int]] = {
 }
 
 COUNTRIES: tuple[Country, ...] = (
+    Country("AR", "Argentina", "A", (OSB,)),
     Country("AU", "Australia", "A"),
     Country("BR", "Brazil", "A"),
     Country("CA", "Canada", "A"),
+    Country("CL", "Chile", "A", (OSB,)),
+    Country("CO", "Colombia", "A", (OSB,)),
     Country("IN", "India", "A"),
     Country("KR", "South Korea", "A"),
     Country("MX", "Mexico", "A"),
     Country("NZ", "New Zealand", "A"),
+    Country("PE", "Peru", "A", (OSB,)),
     Country("PH", "Philippines", "A"),
     Country("SG", "Singapore", "A"),
     Country("TH", "Thailand", "A"),
@@ -94,12 +114,24 @@ def country(code: str) -> Country:
     return found
 
 
+def served_by(code: str, source: str) -> Country:
+    """The country, refused when the chosen catalogue source does not serve it."""
+    found = country(code)
+    if source not in found.sources:
+        label = "Dataplus" if source == DATAPLUS else "OSB"
+        raise CatalogueError(
+            f"{found.name} ({found.code}) is not served by the {label} catalogue. "
+            "Choose another source in Settings."
+        )
+    return found
+
+
 def dbconnect(code: str, environment: str) -> int:
     """The data set the catalogue reads for this country in this environment."""
     env = environment.strip().upper()
     if env not in ENVIRONMENTS:
         raise CatalogueError(f"{environment!r} is not an environment. Use PRD or STG.")
-    return GROUP_DBCONNECT[country(code).group][env]
+    return GROUP_DBCONNECT[served_by(code, DATAPLUS).group][env]
 
 
 def today_stamp(now: dt.datetime | None = None) -> str:
@@ -176,6 +208,10 @@ class Channel:
     name: str
     playback_url: str
     extra: list[str]
+    # Whether the source says the channel is protected; None when the source does not say
+    # (Dataplus). The system is e.g. `widevine`.
+    drm: bool | None = None
+    drm_system: str = ""
 
     @property
     def analysable(self) -> bool:
@@ -190,6 +226,8 @@ class Channel:
             "playback_url": self.playback_url,
             "analysable": self.analysable,
             "extra": self.extra,
+            "drm": self.drm,
+            "drm_system": self.drm_system,
         }
 
 

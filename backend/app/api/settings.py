@@ -25,6 +25,8 @@ from app.config import (
 )
 from app.db import session as db_session
 from app.db.models import SettingRow
+from app.tvplus import catalogue as cat
+from app.tvplus import sources
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["settings"])
@@ -37,9 +39,12 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "ua_profile": default_ua_profile(),
     "max_concurrent_jobs": 20,
     "bulk_default_concurrency": 5,
-    "sample_retention_days": 30,
+    # Retention of everything (`app/jobs/retention.py`); the key keeps its historical name.
+    "sample_retention_days": get_settings().rba_retention_days,
     "record_evidence_realtime": False,
     "record_evidence_aging": True,
+    # The channel catalogue the backend reads (`app/tvplus/sources.py`).
+    "catalogue_source": sources.default_source(),
 }
 
 
@@ -92,7 +97,12 @@ async def _load_preferences() -> dict[str, Any]:
         async with db_session.session_scope() as session:
             row = await session.get(SettingRow, PREFERENCES_KEY)
             if row is not None:
-                return {**DEFAULT_PREFERENCES, **row.value}
+                stored = {**DEFAULT_PREFERENCES, **row.value}
+                # A preference stored by an earlier build may still say `orb`.
+                stored["catalogue_source"] = sources.normalise(
+                    str(stored.get("catalogue_source") or "")
+                )
+                return stored
     except Exception as exc:
         logger.warning("stored preferences could not be loaded: %s", db_session.describe_error(exc))
     settings = get_settings()
@@ -100,7 +110,7 @@ async def _load_preferences() -> dict[str, Any]:
         **DEFAULT_PREFERENCES,
         "max_concurrent_jobs": settings.rba_max_concurrent_jobs,
         "bulk_default_concurrency": settings.rba_bulk_default_concurrency,
-        "sample_retention_days": settings.rba_sample_retention_days,
+        "sample_retention_days": settings.rba_retention_days,
     }
 
 
@@ -111,7 +121,25 @@ async def read_settings() -> dict[str, Any]:
         "defaults": Thresholds().model_dump(mode="json"),
         "preferences": await _load_preferences(),
         "ua_profiles": list(_ua_profiles()),
+        "catalogue_sources": _catalogue_sources(),
     }
+
+
+def _catalogue_sources() -> list[dict[str, Any]]:
+    """Each catalogue the backend can read, and whether it is ready to be read.
+
+    OSB needs a service key from `backend/.env`; the page is told whether it is set, never
+    what it is.
+    """
+    return [
+        {
+            "id": source,
+            "label": sources.label(source),
+            "configured": source != cat.OSB or bool(get_settings().rba_osb_service_key.strip()),
+            "countries": [c.code for c in sources.countries(source)],
+        }
+        for source in sources.SOURCES
+    ]
 
 
 def _ua_profiles() -> list[dict[str, str]]:
@@ -143,6 +171,15 @@ async def write_settings(payload: dict[str, Any]) -> dict[str, Any]:
 
     preferences = await _load_preferences()
     if "preferences" in payload:
+        chosen = payload["preferences"].get("catalogue_source")
+        if chosen is not None:
+            chosen = sources.normalise(str(chosen))
+            if chosen not in sources.SOURCES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"catalogue_source must be one of {', '.join(sources.SOURCES)}.",
+                )
+            payload["preferences"]["catalogue_source"] = chosen
         preferences = {**preferences, **payload["preferences"]}
         await _store(PREFERENCES_KEY, preferences)
         # In force immediately, not at the next restart: an operator who changes the profile

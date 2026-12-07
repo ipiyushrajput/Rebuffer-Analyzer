@@ -72,8 +72,9 @@ async def list_jobs(include_finished: bool = Query(default=True)) -> dict[str, A
                 order_by=(JobRow.created_at.desc(),),
                 limit=200,
             )
+            going = purge.deleting()
             for row in rows:
-                if row.id in live:
+                if row.id in live or row.id in going:
                     continue
                 if not include_finished and row.status in ("COMPLETED", "CANCELLED", "FAILED"):
                     continue
@@ -102,7 +103,10 @@ async def read_job(job_id: str) -> dict[str, Any]:
 
 @router.delete("/jobs/{job_id}")
 async def cancel_job(
-    job_id: str, purge_record: bool = Query(default=False, alias="purge")
+    job_id: str,
+    purge_record: bool = Query(default=False, alias="purge"),
+    # Injected by FastAPI; None when a test or another module calls this directly.
+    response: Response = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
     """Stop a running aging job, or with `?purge=true` delete a finished one for good."""
     if purge_record:
@@ -110,12 +114,19 @@ async def cancel_job(
             raise HTTPException(
                 status_code=409, detail="This aging job is still running. Stop it first."
             )
-        purged = await purge.purge_job(job_id)
+        purged = await purge.purge_within_budget(job_id, lambda: purge.purge_job(job_id))
         if purged is None:
             raise HTTPException(status_code=404, detail="Job not found")
+        if not isinstance(purged, purge.Purged):
+            if response is not None:
+                response.status_code = 202
+            return {"deleted": True, "pending": True, "id": job_id}
         return {"deleted": True, "id": job_id, **purged.as_dict()}
     handle = await job_manager.cancel(job_id)
     if handle is None:
+        # Not run by this instance: `cancel` wrote a stop request its owner reads.
+        if await _stop_requested(job_id):
+            return {"id": job_id, "status": "CANCELLING", "stop_requested": True}
         raise HTTPException(status_code=404, detail="Job not found")
     return handle.summary()
 
@@ -205,3 +216,9 @@ async def download_report(job_id: str, fmt: str) -> Response:
 
 def _now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
+
+
+async def _stop_requested(job_id: str) -> bool:
+    async with db_session.session_scope() as session:
+        row = await session.get(JobRow, job_id)
+        return row is not None and bool(row.stop_requested)

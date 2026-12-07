@@ -29,6 +29,7 @@ from app.cascada.service import CascadaScanError
 from app.config import get_thresholds
 from app.jobs.manager import job_manager
 from app.tvplus import catalogue as cat
+from app.tvplus import sources
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ class BatchError(Exception):
 
 async def estimate(country: str, settings: BatchSettings) -> dict[str, Any]:
     """What starting a batch for this country would involve, before committing to it."""
-    code = cat.country(country).code
+    code = cat.served_by(country, await sources.active_source()).code
     channels = await cascada.country_channels(code)
     listed = len(channels)
     # Every listed channel is scanned; only the above-threshold ones are analysed, and how
@@ -82,7 +83,8 @@ async def start(
     `scheduled_data_source`, which is historical unless a team changes it; a caller that
     predates the choice starts a realtime batch, as it always did.
     """
-    code = cat.country(country).code
+    catalogue_source = await sources.active_source()
+    code = cat.served_by(country, catalogue_source).code
     existing = await store.running_for(code)
     if existing is not None:
         raise BatchError(
@@ -101,9 +103,15 @@ async def start(
         batch_id=batch_id,
         country=code,
         kind=kind,
-        snapshot={**configured.snapshot(), "data_source": chosen},
+        snapshot={
+            **configured.snapshot(),
+            "data_source": chosen,
+            "catalogue_source": catalogue_source,
+        },
     )
-    await store.log(batch_id, f"Data source: {chosen}.")
+    await store.log(
+        batch_id, f"Data source: {chosen}. Channel catalogue: {sources.label(catalogue_source)}."
+    )
     _tasks[batch_id] = asyncio.create_task(_run(batch_id), name=f"rba:batch:{batch_id}")
     return {
         "id": batch_id,

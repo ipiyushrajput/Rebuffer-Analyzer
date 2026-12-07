@@ -318,24 +318,8 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
                 <IconDownload size={14} />
                 PDF report
               </button>
-              <a
-                className={cx('btn-ghost btn-sm', !store.sessionId && 'pointer-events-none opacity-50')}
-                href={store.sessionId ? endpoints.networkLogUrl(store.sessionId) : undefined}
-                title="Every playlist poll of every rendition, as files, a HAR and a CSV"
-              >
-                <IconDownload size={14} />
-                Network log
-              </a>
-              {form.options.record_stream && (
-                <a
-                  className={cx('btn-ghost btn-sm', !store.sessionId && 'pointer-events-none opacity-50')}
-                  href={store.sessionId ? endpoints.recordingUrl(store.sessionId) : undefined}
-                  title="Every segment of every rendition recorded so far, joined into playable files"
-                >
-                  <IconDownload size={14} />
-                  Recording
-                </a>
-              )}
+              {/* The network log, the recording and the evidence are downloaded from the
+                  Reports tab once the run is stopped, with its HTML and PDF report. */}
               <button
                 type="button"
                 className="btn-accent btn-sm"

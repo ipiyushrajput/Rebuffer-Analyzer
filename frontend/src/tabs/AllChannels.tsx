@@ -5,11 +5,21 @@
  * headers and the environment mapping belongs on the server. A row goes straight into
  * Realtime or Aging with the channel filled in; it never starts the analysis, because the
  * operator still chooses the duration and the checks.
+ *
+ * A search (service ID or channel name) and the DRM filter run on the server over every page,
+ * so a channel on the last page is found from the first. Only the Search button reads the
+ * catalogue afresh; paging, searching and filtering reuse that read.
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { ApiError, endpoints, type CatalogueChannel, type CataloguePage } from '../api/client'
+import { useState } from 'react'
+import {
+  ApiError,
+  endpoints,
+  type CatalogueChannel,
+  type CataloguePage,
+  type DrmFilter,
+} from '../api/client'
 import { PageBody, PageHeader } from '../components/layout/PageHeader'
 import {
   Card,
@@ -33,6 +43,9 @@ interface Selection {
 interface Search extends Selection {
   page: number
   today?: string
+  /** Matched across every page. */
+  q: string
+  drm: DrmFilter
 }
 
 interface Props {
@@ -53,7 +66,8 @@ function message(error: unknown): string {
 export function AllChannelsTab({ onAnalyse }: Props) {
   const [selection, setSelection] = useState<Selection>({ country: 'US', env: 'PRD' })
   const [search, setSearch] = useState<Search | null>(null)
-  const [filter, setFilter] = useState('')
+  // What is typed; it applies on Enter or Find, because a Dataplus search walks every page.
+  const [query, setQuery] = useState('')
 
   const countries = useQuery({
     queryKey: ['catalogue-countries'],
@@ -67,44 +81,44 @@ export function AllChannelsTab({ onAnalyse }: Props) {
    * than a filter over what is already on screen.
    */
   const load = useMutation({
-    mutationFn: (next: Search) =>
+    mutationFn: (next: Search & { refresh?: boolean }) =>
       endpoints.catalogueChannels({
         country: next.country,
         env: next.env,
         page: next.page,
         today: next.today,
+        q: next.q,
+        drm: next.drm,
+        refresh: next.refresh,
       }),
-    onSuccess: (page: CataloguePage, next: Search) => {
-      // Every later page repeats the date the first search ran with.
-      setSearch({ ...next, today: page.today })
+    onSuccess: (page: CataloguePage, next: Search & { refresh?: boolean }) => {
+      // Every later page repeats the date the first search ran with; refresh is one-off.
+      const { refresh: _refresh, ...kept } = next
+      void _refresh
+      setSearch({ ...kept, today: page.today })
     },
   })
 
   const page = load.data ?? null
-  const runSearch = (next: Search) => {
+  const runSearch = (next: Search & { refresh?: boolean }) => {
     setSearch(next)
     load.mutate(next)
   }
+  /** A new search or filter over what was last read: back to page 1, same read. */
+  const refine = (patch: Partial<Pick<Search, 'q' | 'drm'>>) => {
+    if (search) runSearch({ ...search, ...patch, page: 1 })
+  }
+  const filtered = Boolean(page && (page.query || page.drm_filter !== 'all'))
 
   const select = (patch: Partial<Selection>) => {
     setSelection({ ...selection, ...patch })
     // A different country or environment is a different list, so paging starts over.
     load.reset()
     setSearch(null)
-    setFilter('')
+    setQuery('')
   }
 
-  const visible = useMemo(() => {
-    const needle = filter.trim().toLowerCase()
-    if (!page) return []
-    if (!needle) return page.channels
-    return page.channels.filter(
-      (channel) =>
-        channel.name.toLowerCase().includes(needle) ||
-        channel.service_id.toLowerCase().includes(needle) ||
-        channel.number.toLowerCase().includes(needle),
-    )
-  }, [page, filter])
+  const visible = page?.channels ?? []
 
   const pageLabel = page
     ? page.total_pages
@@ -116,11 +130,19 @@ export function AllChannelsTab({ onAnalyse }: Props) {
     <>
       <PageHeader
         title="All TVplus Channels"
-        subtitle="Fetched from Dataplus"
+        subtitle={
+          countries.data ? `Fetched from ${countries.data.source_label}` : 'Channel catalogue'
+        }
         status={
           page ? (
             <span className="font-mono text-micro text-ink-muted">
-              {page.total != null ? `${page.total} channels` : `${page.channels.length} on this page`}
+              {page.total == null
+                ? `${page.channels.length} on this page`
+                : filtered
+                  ? `${page.total} ${page.total === 1 ? 'match' : 'matches'}${
+                      page.query ? ` for “${page.query}”` : ''
+                    }${page.drm_filter === 'yes' ? ' · DRM only' : page.drm_filter === 'no' ? ' · not DRM' : ''}`
+                  : `${page.total} channels`}
             </span>
           ) : undefined
         }
@@ -149,40 +171,87 @@ export function AllChannelsTab({ onAnalyse }: Props) {
               </select>
             </div>
 
-            <div>
-              <span className="field-label">Environment</span>
-              <SegmentedControl
-                value={selection.env}
-                onChange={(env) => select({ env })}
-                options={(countries.data?.environments ?? ['PRD', 'STG']).map((env) => ({
-                  value: env,
-                  label: env,
-                }))}
-              />
-            </div>
+            {/* OSB serves one catalogue; only Dataplus has an environment to choose. */}
+            {(countries.data?.environments.length ?? 0) > 0 && (
+              <div>
+                <span className="field-label">Environment</span>
+                <SegmentedControl
+                  value={selection.env}
+                  onChange={(env) => select({ env })}
+                  options={(countries.data?.environments ?? []).map((env) => ({
+                    value: env,
+                    label: env,
+                  }))}
+                />
+              </div>
+            )}
 
             <button
               type="button"
               className="btn-primary"
               disabled={load.isPending || countries.isPending}
-              onClick={() => runSearch({ ...selection, page: 1 })}
+              onClick={() =>
+                runSearch({
+                  ...selection,
+                  page: 1,
+                  q: query,
+                  drm: search?.drm ?? 'all',
+                  refresh: true,
+                })
+              }
             >
               <IconSearch size={15} />
               {load.isPending && !page ? 'Searching' : 'Search'}
             </button>
 
             {page && (
-              <div className="min-w-48 flex-1 basis-48">
-                <label className="field-label" htmlFor="catalogue-filter">
-                  Filter this page
+              <form
+                className="flex min-w-64 flex-1 basis-64 items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  refine({ q: query })
+                }}
+              >
+                <div className="flex-1">
+                  <label className="field-label" htmlFor="catalogue-filter">
+                    Search all pages
+                  </label>
+                  <input
+                    id="catalogue-filter"
+                    className="input"
+                    type="search"
+                    placeholder="Service ID or channel name"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value)
+                      // Clearing the box shows the whole list again.
+                      if (!e.target.value && search?.q) refine({ q: '' })
+                    }}
+                  />
+                </div>
+                <button type="submit" className="btn-ghost" disabled={load.isPending}>
+                  Find
+                </button>
+              </form>
+            )}
+
+            {/* Dataplus says nothing about DRM, so the filter is offered only where it means something. */}
+            {page?.reports_drm && (
+              <div>
+                <label className="field-label" htmlFor="catalogue-drm">
+                  DRM
                 </label>
-                <input
-                  id="catalogue-filter"
+                <select
+                  id="catalogue-drm"
                   className="input"
-                  placeholder="Channel name, service ID or number"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                />
+                  value={search?.drm ?? 'all'}
+                  disabled={load.isPending}
+                  onChange={(e) => refine({ drm: e.target.value as DrmFilter })}
+                >
+                  <option value="all">All channels</option>
+                  <option value="yes">DRM only</option>
+                  <option value="no">Not DRM</option>
+                </select>
               </div>
             )}
           </div>
@@ -206,15 +275,7 @@ export function AllChannelsTab({ onAnalyse }: Props) {
             subtitle={
               page && `${pageLabel} · ${page.today}`
             }
-            actions={
-              page && (
-                <span className="chip-neutral">
-                  {visible.length === page.channels.length
-                    ? `${page.channels.length}`
-                    : `${visible.length} of ${page.channels.length}`}
-                </span>
-              )
-            }
+            actions={page && <span className="chip-neutral">{`${visible.length}`}</span>}
           />
 
           {page && (
@@ -238,9 +299,7 @@ export function AllChannelsTab({ onAnalyse }: Props) {
           ) : visible.length === 0 ? (
             <EmptyState
               title={
-                page.channels.length === 0
-                  ? 'No channels for this selection'
-                  : 'No channel matches the filter'
+                filtered ? 'No channel matches this search' : 'No channels for this selection'
               }
             />
           ) : (
@@ -252,6 +311,7 @@ export function AllChannelsTab({ onAnalyse }: Props) {
                     <th>Service ID</th>
                     <th>Country</th>
                     <th>Channel name</th>
+                    <th>DRM</th>
                     <th>Playback URL</th>
                     <th className="text-right">Actions</th>
                   </tr>
@@ -310,6 +370,9 @@ function ChannelRow({
         {channel.name}
       </td>
       <td>
+        <DrmBadge channel={channel} />
+      </td>
+      <td>
         {channel.analysable ? (
           <div className="flex items-center gap-2">
             <span
@@ -360,5 +423,23 @@ function ChannelRow({
         </div>
       </td>
     </tr>
+  )
+}
+
+/** Yes / No from the catalogue's own `drm` block; a dash where the catalogue does not say. */
+export function DrmBadge({ channel }: { channel: Pick<CatalogueChannel, 'drm' | 'drm_system'> }) {
+  if (channel.drm === null) {
+    return (
+      <span className="text-small text-ink-faint" title="This catalogue does not report DRM">
+        —
+      </span>
+    )
+  }
+  return channel.drm ? (
+    <span className="chip-violet" title={channel.drm_system || 'Protected'}>
+      Yes
+    </span>
+  ) : (
+    <span className="chip-neutral">No</span>
   )
 }

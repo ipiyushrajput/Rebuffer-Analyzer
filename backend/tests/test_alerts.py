@@ -66,7 +66,7 @@ async def test_one_message_per_issue_above_the_threshold_and_none_for_the_acknow
         job_id="job-1",
         job_type="aging",
         channel="Channel 1",
-        settings=_settings(public_origin="http://107.109.131.68:8080"),
+        settings=_settings(public_origin="https://streamlens.example.test"),
         acknowledged=[AckMatch("MED-004", None)],
     )
     await job.observe(_finding(variant="v1"))
@@ -77,7 +77,7 @@ async def test_one_message_per_issue_above_the_threshold_and_none_for_the_acknow
     assert len(sent) == 1
     payload = sent[0]
     assert payload["text"].startswith("[StreamLens] CRITICAL on Channel 1 (aging): HTTP-005")
-    assert payload["link"] == "http://107.109.131.68:8080/#/channels/job-1"
+    assert payload["link"] == "https://streamlens.example.test/#/channels/job-1"
 
 
 @pytest.mark.asyncio()

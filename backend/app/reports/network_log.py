@@ -21,6 +21,7 @@ the download has been streamed.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import datetime as dt
 import io
@@ -524,7 +525,11 @@ async def write_into(
         )
         first = True
         async for page in _poll_pages(job_id, start, end):
-            for row in page:
+            for index, row in enumerate(page):
+                if index % 50 == 49:
+                    # Compressing is CPU work on the event loop; yielding every 50 polls keeps
+                    # the server answering (the login check above all) while a large log builds.
+                    await asyncio.sleep(0)
                 poll = poll_payload(row)
                 body = await bodies.get(row.body_hash)
                 ok = 200 <= (row.status or 0) < 300 and not row.error

@@ -13,11 +13,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import select
 
 from app.api.job_views import TERMINAL, row_summary, stored_result
-from app.config import get_settings
 from app.db import session as db_session
 from app.db.models import Job as JobRow
 from app.db.models import (
@@ -25,7 +24,7 @@ from app.db.models import (
 )
 from app.db.paging import newest_rows
 from app.jobs import purge
-from app.reports.recording import recording_state
+from app.reports import artifacts
 
 router = APIRouter(prefix="/channels", tags=["channels"])
 
@@ -50,6 +49,9 @@ async def list_channels(limit: int = Query(default=200, ge=1, le=1000)) -> dict[
             order_by=(JobRow.created_at.desc(),),
             limit=limit,
         )
+        # A run being deleted in the background is already gone as far as the list is concerned.
+        going = purge.deleting()
+        rows = [row for row in rows if row.id not in going]
         job_ids = [row.id for row in rows]
 
         reports_by_job: dict[str, list[dict[str, Any]]] = {}
@@ -102,7 +104,8 @@ async def read_channel(job_id: str) -> dict[str, Any]:
         payload = {
             **row_summary(row),
             **result,
-            "recording": recording_state(get_settings().rba_recordings_dir, job_id),
+            # On disk while the run writes it; in object storage once it ended.
+            "recording": await artifacts.recording_info(job_id),
             "reports": [
                 {
                     "id": report.id,
@@ -119,16 +122,23 @@ async def read_channel(job_id: str) -> dict[str, Any]:
 
 
 @router.delete("/{job_id}")
-async def delete_channel(job_id: str) -> dict[str, Any]:
-    """Delete one analysed channel: the job, its measurements and its report files."""
+async def delete_channel(job_id: str, response: Response) -> dict[str, Any]:
+    """Delete one analysed channel: the job, its measurements and its report files.
+
+    Answers within `purge.REQUEST_BUDGET_S`; a run too large to delete in that time answers
+    202 and is deleted in the background, hidden from every listing meanwhile.
+    """
     if purge.is_running(job_id):
         raise HTTPException(
             status_code=409,
             detail="This analysis is still running. Stop it before deleting it.",
         )
-    purged = await purge.purge_job(job_id)
+    purged = await purge.purge_within_budget(job_id, lambda: purge.purge_job(job_id))
     if purged is None:
         raise HTTPException(status_code=404, detail="Analysed channel not found")
+    if not isinstance(purged, purge.Purged):
+        response.status_code = 202
+        return {"deleted": True, "pending": True, "id": job_id}
     return {
         "deleted": True,
         "id": job_id,

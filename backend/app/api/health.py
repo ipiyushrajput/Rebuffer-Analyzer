@@ -84,12 +84,16 @@ async def health() -> dict[str, Any]:
         "mp4decrypt": _mp4decrypt_status(),
         "database": database,
         "schema": await _schema_status(),
+        "storage": await _storage_status(),
     }
     degraded = [name for name, value in checks.items() if not _is_ok(value)]
 
     return {
         "status": "ok" if not degraded else "degraded",
         "version": VERSION,
+        "environment": settings.environment.name,
+        # Whether visitors must hold a valid SMS login (every environment but local).
+        "login_required": settings.login_required,
         "degraded": degraded,
         "checks": checks,
         "limits": {
@@ -98,7 +102,81 @@ async def health() -> dict[str, Any]:
             "per_host_connections": settings.rba_per_host_connections,
         },
         "thresholds": get_thresholds().model_dump(mode="json"),
+        # How big the database is and which tables make it so; read at most every 10 minutes.
+        "database_size": await _database_size(),
     }
+
+
+_size_cache: tuple[float, dict[str, Any]] | None = None
+SIZE_CHECK_TTL_S = 600.0
+
+
+async def _database_size() -> dict[str, Any]:
+    """Total size and the largest tables, from MySQL's own accounting (no table is scanned)."""
+    global _size_cache
+    import time
+
+    from sqlalchemy import text
+
+    now = time.monotonic()
+    if _size_cache is not None and now - _size_cache[0] < SIZE_CHECK_TTL_S:
+        return _size_cache[1]
+    settings = get_settings()
+    answer: dict[str, Any] = {"available": False}
+    try:
+        if settings.db_engine.lower() in ("mysql", "mariadb"):
+            async with db_session.session_scope() as session:
+                rows = (
+                    await session.execute(
+                        text(
+                            "SELECT table_name, COALESCE(data_length, 0) + "
+                            "COALESCE(index_length, 0) FROM information_schema.tables "
+                            "WHERE table_schema = DATABASE() ORDER BY 2 DESC"
+                        )
+                    )
+                ).all()
+            tables = {str(name): int(size or 0) for name, size in rows}
+            answer = {
+                "available": True,
+                "total_bytes": sum(tables.values()),
+                "largest": dict(list(tables.items())[:8]),
+            }
+        elif settings.db_engine.lower() in ("sqlite", ""):
+            path = settings.rba_data_dir / "rba.db"
+            if path.exists():
+                answer = {"available": True, "total_bytes": path.stat().st_size, "largest": {}}
+    except Exception as exc:  # a size we cannot read never degrades health
+        answer = {"available": False, "error": type(exc).__name__}
+    _size_cache = (now, answer)
+    return answer
+
+
+_storage_cache: tuple[float, dict[str, Any]] | None = None
+STORAGE_CHECK_TTL_S = 60.0
+
+
+async def _storage_status() -> dict[str, Any]:
+    """Whether object storage answers: one HEAD request a minute at most.
+
+    The rail polls this endpoint; probing S3 on every poll would cost a request each time, so
+    the answer is cached. A missing object is a successful answer; an error is not.
+    """
+    global _storage_cache
+    import time
+
+    from app.storage import get_storage
+
+    now = time.monotonic()
+    if _storage_cache is not None and now - _storage_cache[0] < STORAGE_CHECK_TTL_S:
+        return _storage_cache[1]
+    try:
+        storage = get_storage()
+        status = {**storage.describe(), "ok": True}
+        await storage.size("healthcheck/probe")
+    except Exception as exc:
+        status = {"ok": False, "error": type(exc).__name__}
+    _storage_cache = (now, status)
+    return status
 
 
 def _is_ok(value: dict[str, Any]) -> bool:

@@ -393,6 +393,49 @@ async def _probe(args: argparse.Namespace) -> dict[str, Any]:
     return report
 
 
+def _cmd_secret_key(args: argparse.Namespace) -> int:
+    """A new Fernet key for RBA_SECRETS_KEY. Printed once; keep it in backend/.env only."""
+    from app.secret_store import generate_key
+
+    print(generate_key())
+    return 0
+
+
+def _cmd_move_reports(args: argparse.Namespace) -> int:
+    """Move report bytes out of the database into object storage (RBA_STORAGE_BACKEND)."""
+    from app.reports.service import move_reports_to_storage
+
+    async def run() -> tuple[int, int]:
+        from app.db import session as db_session
+
+        try:
+            return await move_reports_to_storage()
+        finally:
+            await db_session.dispose()  # close the pool inside the loop that opened it
+
+    moved, size = asyncio.run(run())
+    print(f"moved {moved} report(s), {size / 1_048_576:.1f} MB, out of the database")
+    return 0
+
+
+def _cmd_retention(args: argparse.Namespace) -> int:
+    """Run one retention pass now and print what it removed."""
+    from app.jobs import retention
+
+    async def run() -> retention.PassResult:
+        from app.db import session as db_session
+
+        try:
+            return await retention.run_pass(force=True)
+        finally:
+            await db_session.dispose()  # close the pool inside the loop that opened it
+
+    result = asyncio.run(run())
+    removed = ", ".join(f"{n} {kind}" for kind, n in sorted(result.removed.items())) or "nothing"
+    print(f"retention {result.days} days: removed {removed}")
+    return 0
+
+
 def _cmd_probe(args: argparse.Namespace) -> int:
     print(json.dumps(asyncio.run(_probe(args)), indent=2, ensure_ascii=False, default=str))
     return 0
@@ -440,6 +483,19 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--country", default="US")
     probe.add_argument("--sample", type=int, default=50, help="channels to probe with")
     probe.set_defaults(func=_cmd_probe)
+
+    secret = sub.add_parser(
+        "secret-key", help="Print a new RBA_SECRETS_KEY for encrypting stored secrets"
+    )
+    secret.set_defaults(func=_cmd_secret_key)
+
+    move = sub.add_parser(
+        "move-reports", help="Move report bytes from the database into object storage"
+    )
+    move.set_defaults(func=_cmd_move_reports)
+
+    keep = sub.add_parser("retention", help="Run one retention pass now")
+    keep.set_defaults(func=_cmd_retention)
 
     rules = sub.add_parser("rules", help="Print the rule catalogue")
     rules.add_argument("--markdown", action="store_true", help="Render docs/RULES.md")

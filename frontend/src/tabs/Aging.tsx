@@ -304,6 +304,7 @@ export function AgingTab({ thresholds, prefill = null }: Props) {
                     className="input max-w-[240px] pl-8"
                     placeholder="Search jobs"
                     aria-label="Search aging jobs"
+                    name="aging_search"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                   />
@@ -438,24 +439,13 @@ function JobRow({
           <button type="button" className="btn-ghost btn-sm" onClick={onOpen}>
             Open
           </button>
-          {ACTIVE.has(job.status) ? (
+          {ACTIVE.has(job.status) && (
             <button type="button" className="btn-accent btn-sm" onClick={onCancel}>
               <IconStop size={12} />
               Cancel
             </button>
-          ) : (
-            <a className="btn-ghost btn-sm" href={endpoints.evidenceUrl(job.id)}>
-              Evidence
-            </a>
           )}
-          <a className="btn-ghost btn-sm" href={endpoints.networkLogUrl(job.id)}>
-            Network log
-          </a>
-          {Boolean(job.options?.record_stream) && !ACTIVE.has(job.status) && (
-            <a className="btn-ghost btn-sm" href={endpoints.recordingUrl(job.id)}>
-              Clips
-            </a>
-          )}
+          {/* A finished job's report, evidence, network log and clips are in the Reports tab. */}
           {/* A running job is stopped first; only a finished one is deleted. */}
           {!ACTIVE.has(job.status) &&
             (confirming ? (
