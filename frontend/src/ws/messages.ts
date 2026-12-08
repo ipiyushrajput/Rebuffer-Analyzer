@@ -148,6 +148,13 @@ export interface PlayerEventOut {
      * line nobody kept.
      */
     | 'drm'
+    /*
+     * Where the preview loads from: `delivery` once at start (direct from the CDN, or through
+     * StreamLens and why), `delivery_fallback` each time a host refuses the browser and is
+     * switched to the proxy for the rest of the session. `details` names the host and reason.
+     */
+    | 'delivery'
+    | 'delivery_fallback'
   ts?: string
   variant?: string
   level?: number

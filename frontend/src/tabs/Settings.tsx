@@ -34,6 +34,7 @@ interface SettingsPayload {
   preferences: Record<string, number | boolean | string>
   ua_profiles: { id: string; label: string; user_agent: string }[]
   catalogue_sources?: CatalogueSourceOption[]
+  preview_deliveries?: { id: string; label: string }[]
 }
 
 type GroupId =
@@ -317,6 +318,32 @@ export function SettingsTab() {
                       backend/.env), so OSB requests fail until it is.
                     </span>
                   )}
+                </p>
+              </Field>
+              <Field label="Preview delivery" htmlFor="pref-preview-delivery">
+                <select
+                  id="pref-preview-delivery"
+                  className="input"
+                  value={String(preferences.preview_delivery ?? 'direct-first')}
+                  onChange={(e) =>
+                    setPreferences({ ...preferences, preview_delivery: e.target.value })
+                  }
+                >
+                  {(settings.preview_deliveries ?? []).map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {/*
+                 * Only the Realtime preview player is affected. Whatever it loads through
+                 * StreamLens crosses the shared load balancer; the analysis itself is always
+                 * fetched by the backend and never crosses it.
+                 */}
+                <p className="mt-1 text-micro leading-snug text-ink-muted">
+                  Where the Realtime preview player loads the stream from. Anything it loads
+                  through StreamLens crosses the shared load balancer; the analysis and every
+                  chart are measured the same way in every mode.
                 </p>
               </Field>
               <Field label="Maximum concurrent jobs" htmlFor="pref-jobs">

@@ -12,8 +12,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app import preview as preview_module
 from app.api.drm import PROBE_TIMEOUT_S, player_config, read_protection
-from app.api.proxy import proxied
 from app.api.schemas import RealtimeSessionIn
 from app.drm import settings as drm_settings
 from app.drm.detect import DrmInfo
@@ -36,19 +36,21 @@ async def create_session(payload: RealtimeSessionIn) -> dict[str, Any]:
         channel_name=payload.channel_name,
         options=options,
     )
+    # Where the preview loads from: straight from the CDN wherever a browser may, so its bytes
+    # do not cross the shared load balancer, and through the proxy only for the hosts that
+    # refuse a browser. Worked out alongside the DRM probe, not after it.
+    preview, protection = await asyncio.gather(
+        preview_module.plan(payload.playback_url, handle.id), _protection(payload.playback_url)
+    )
     return {
         **handle.summary(),
         "ws_url": f"/ws/realtime/{handle.id}",
-        # The player loads through the proxy: a browser cannot disable TLS verification and
-        # CDN responses often carry no CORS headers.
-        "player_url": proxied(payload.playback_url) + f"&session={handle.id}",
+        "player_url": preview.player_url,
+        "preview": preview.as_dict(),
         # What the player needs to play this particular channel, worked out here rather than
         # asked of the analyst: a protected channel and a clear one are started the same way,
         # and the page configures itself from this.
-        "player_drm": player_config(
-            await _protection(payload.playback_url), await drm_settings.load()
-        ),
-        "player_metrics_note": "Player metrics are measured from the analyzer host.",
+        "player_drm": player_config(protection, await drm_settings.load()),
     }
 
 

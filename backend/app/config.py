@@ -464,6 +464,9 @@ class Settings(BaseSettings):
     # endpoint expects from a server-side caller, not secrets. `orb` is read as `osb`, the
     # name an earlier build mistakenly used.
     rba_catalogue_source: str = "osb"
+    # How the Realtime preview reaches the stream (`app/preview.py`): direct-first, direct-only
+    # or proxy. Settings -> Preferences outranks it.
+    rba_preview_delivery: str = "direct-first"
     rba_osb_token_url: str = "https://sas-token.samsungqbe.com/sas/dummy/atoken"
     rba_osb_service_id: str = "sms"
     # RBA_ORB_SERVICE_KEY is the name an earlier build read; a .env still carrying it works.

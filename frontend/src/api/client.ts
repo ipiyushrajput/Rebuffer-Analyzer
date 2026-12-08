@@ -1,5 +1,6 @@
 /** REST client. Paths are relative so the app works behind nginx and behind the Vite proxy. */
 
+import type { PreviewDelivery } from '../lib/previewLoader'
 import type { PlaylistSnapshotData, SegmentResultData } from '../ws/messages'
 
 // The path the app is served under (`/streamlens/` by default, from VITE_BASE_PATH), without
@@ -141,7 +142,8 @@ export interface RealtimeSession extends JobSummary {
   ws_url: string
   player_url: string
   player_drm: PlayerDrm
-  player_metrics_note: string
+  /** Where the preview loads from (`app/preview.py`). */
+  preview: PreviewDelivery
 }
 
 /** The deployment's DRM configuration. Credentials are reported as set or not set, never read back. */

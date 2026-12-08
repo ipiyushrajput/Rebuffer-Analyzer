@@ -311,9 +311,24 @@ frontend/src/
   answered 202 with `Retry-After` — `DownloadLink` asks `?check=true` and waits before
   downloading. The archive writer yields to the event loop every 50 polls so the login check
   keeps answering while it compresses. Load on the ALB is kept down by design: polling only
-  while work runs (`LIVE_POLL_MS`, 10 s), health once an hour, and the preview player capped to
-  its own size with a short buffer, since every byte it plays crosses the ALB through
-  `/api/proxy`.
+  while work runs (`LIVE_POLL_MS`, 10 s), health once an hour, and the preview player playing
+  straight from the CDN (below), capped to its own size with a short buffer.
+- **The preview plays straight from the CDN; `/api/proxy` is its fallback, never its path.**
+  Only the Realtime preview ever used the proxy — the analysis fetches the stream from the
+  backend and never crosses the ALB — and every byte it carries crosses SMS's ALB. At session
+  start `app/preview.py` asks the master, the first rendition and its first segment as a
+  browser on this deployment would (`Origin: site_origin`, every redirect hop must allow it,
+  no `http://` media on an `https://` page) and returns `preview` with the session:
+  `delivery`, the reason, and the `host:port`s that refused. `lib/previewLoader.ts` wraps
+  hls.js's loader: a refused host goes through the proxy from its first request, any other
+  host that answers a browser 0/401/403 is retried through the proxy and stays there for the
+  session (never a 404, which is the stream's own answer), a child of a proxied playlist is
+  still tried directly, and each switch is a `delivery_fallback` player event the engine turns
+  into a `preview_delivery` feed event. `preview_delivery` (Settings → Preferences, else
+  `RBA_PREVIEW_DELIVERY`) is `direct-first`, `direct-only` (the proxy is never used; the
+  reason replaces the picture) or `proxy` (the old behaviour). No chart depends on it: the
+  three player charts come from hls.js in the browser wherever the bytes came from, and
+  `PLAYER_METRICS_NOTE` says "This browser".
 - **A run's files are downloaded from the Reports tab, through this server, and nowhere else.**
   **No download address ends in a file extension.** SMS's shared load balancer answers every
   path ending in `.zip` itself with 503, so the page asks `GET /api/jobs/{id}/files/<kind>`

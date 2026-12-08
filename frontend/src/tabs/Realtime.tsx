@@ -113,7 +113,13 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
     setBusy(true)
     try {
       const session = await endpoints.createRealtime(toPayload(form))
-      store.start(session.id, session.channel_name, session.player_url, session.player_drm)
+      store.start(
+        session.id,
+        session.channel_name,
+        session.player_url,
+        session.player_drm,
+        session.preview,
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -434,7 +440,12 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
 
           <div className="grid gap-4 2xl:grid-cols-[minmax(360px,420px)_1fr]">
             <div className="space-y-4">
-              <Player src={store.playerUrl} onEvent={sendPlayerEvent} drm={store.playerDrm} />
+              <Player
+                src={store.playerUrl}
+                onEvent={sendPlayerEvent}
+                drm={store.playerDrm}
+                preview={store.playerPreview}
+              />
 
               <Card>
                 <CardHeader

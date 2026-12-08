@@ -139,5 +139,8 @@ export const VPB_MODES = [
   { id: 'OUTAGE_ONLY', label: 'Outage only — no segment downloadable' },
 ] as const
 
-/** Player metrics come from the analyzer's network path, not a TV's. Say so everywhere. */
-export const PLAYER_METRICS_NOTE = 'Analyzer host'
+/**
+ * Player metrics are measured by hls.js in this browser, not on a TV. Where the bytes came from
+ * — straight from the CDN, or through StreamLens — is stated on the player itself.
+ */
+export const PLAYER_METRICS_NOTE = 'This browser'

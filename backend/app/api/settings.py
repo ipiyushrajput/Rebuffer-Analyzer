@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app import preview
 from app.config import (
     USER_AGENT_PROFILE_TABLE,
     Thresholds,
@@ -45,6 +46,8 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "record_evidence_aging": True,
     # The channel catalogue the backend reads (`app/tvplus/sources.py`).
     "catalogue_source": sources.default_source(),
+    # How the Realtime preview reaches the stream (`app/preview.py`).
+    "preview_delivery": preview.default_mode(),
 }
 
 
@@ -102,6 +105,8 @@ async def _load_preferences() -> dict[str, Any]:
                 stored["catalogue_source"] = sources.normalise(
                     str(stored.get("catalogue_source") or "")
                 )
+                if stored.get("preview_delivery") not in preview.MODES:
+                    stored["preview_delivery"] = preview.default_mode()
                 return stored
     except Exception as exc:
         logger.warning("stored preferences could not be loaded: %s", db_session.describe_error(exc))
@@ -122,6 +127,7 @@ async def read_settings() -> dict[str, Any]:
         "preferences": await _load_preferences(),
         "ua_profiles": list(_ua_profiles()),
         "catalogue_sources": _catalogue_sources(),
+        "preview_deliveries": [{"id": m, "label": preview.LABELS[m]} for m in preview.MODES],
     }
 
 
@@ -180,6 +186,12 @@ async def write_settings(payload: dict[str, Any]) -> dict[str, Any]:
                     detail=f"catalogue_source must be one of {', '.join(sources.SOURCES)}.",
                 )
             payload["preferences"]["catalogue_source"] = chosen
+        delivery = payload["preferences"].get("preview_delivery")
+        if delivery is not None and delivery not in preview.MODES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"preview_delivery must be one of {', '.join(preview.MODES)}.",
+            )
         preferences = {**preferences, **payload["preferences"]}
         await _store(PREFERENCES_KEY, preferences)
         # In force immediately, not at the next restart: an operator who changes the profile

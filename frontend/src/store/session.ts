@@ -7,6 +7,7 @@
 
 import { create } from 'zustand'
 import type { PlayerDrm } from '../api/client'
+import type { PreviewDelivery } from '../lib/previewLoader'
 import type {
   EventData,
   FindingData,
@@ -56,6 +57,8 @@ export interface SessionState {
   playerUrl: string | null
   /** What the player needs for this channel, from the start response. Null for a clear one. */
   playerDrm: PlayerDrm | null
+  /** Where the preview loads from: straight from the CDN, or through StreamLens. */
+  playerPreview: PreviewDelivery | null
   startedAt: number | null
   elapsed: number
   progress: number
@@ -74,7 +77,13 @@ export interface SessionState {
 
   connected: boolean
 
-  start: (id: string, channelName: string, playerUrl: string, playerDrm?: PlayerDrm | null) => void
+  start: (
+    id: string,
+    channelName: string,
+    playerUrl: string,
+    playerDrm?: PlayerDrm | null,
+    playerPreview?: PreviewDelivery | null,
+  ) => void
   ingest: (message: ServerMessage) => void
   setConnected: (value: boolean) => void
   pushPlayerSample: (sample: PlayerSample) => void
@@ -89,6 +98,7 @@ const initial = {
   channelName: '',
   playerUrl: null,
   playerDrm: null,
+  playerPreview: null,
   startedAt: null,
   elapsed: 0,
   progress: 0,
@@ -115,13 +125,14 @@ function trim<T>(items: T[], limit = SERIES_LIMIT): T[] {
 export const useSessionStore = create<SessionState>((set, get) => ({
   ...initial,
 
-  start: (id, channelName, playerUrl, playerDrm = null) =>
+  start: (id, channelName, playerUrl, playerDrm = null, playerPreview = null) =>
     set({
       ...initial,
       sessionId: id,
       channelName,
       playerUrl,
       playerDrm,
+      playerPreview,
       status: 'RESOLVING',
       startedAt: Date.now(),
     }),

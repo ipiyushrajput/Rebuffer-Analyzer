@@ -1684,6 +1684,17 @@ class AnalysisSession:
                     )
                 )
 
+        elif kind in ("delivery", "delivery_fallback"):
+            # Where the preview loaded from, and each host switched to the proxy: in the event
+            # feed and the run's event log, so it is plain which hosts crossed StreamLens.
+            await self._emit(
+                "event",
+                {
+                    "kind": "preview_delivery",
+                    "data": {"event": kind, "details": str(payload.get("details") or "")},
+                },
+            )
+
         await self._emit("player_event", {"data": payload})
 
     # -- finalisation ----------------------------------------------------------

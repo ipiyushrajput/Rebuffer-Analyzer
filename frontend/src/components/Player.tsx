@@ -1,13 +1,16 @@
 /**
  * hls.js player.
  *
- * The stream is loaded through `/api/proxy` because a browser cannot disable TLS
- * verification and CDN responses frequently carry no CORS headers. Every player event is
- * sent back over the session socket so a stall is correlated against the fetch events
- * measured at the same instant.
+ * The stream is loaded straight from the CDN wherever the browser may, so the bytes it plays
+ * do not cross the shared load balancer; a host that refuses the browser (no CORS header, an
+ * http:// stream on an https:// page, a refused certificate) goes through `/api/proxy`
+ * instead. The backend decides at session start from what the stream answered
+ * (`app/preview.py`) and `lib/previewLoader.ts` switches any further host on its first
+ * refusal. Every player event is sent back over the session socket so a stall is correlated
+ * against the fetch events measured at the same instant, wherever the bytes came from.
  *
- * The overlay labels its numbers "measured from the analyzer host": they reflect this
- * machine's network path, not a TV's.
+ * The overlay's numbers are measured by hls.js in this browser, not on a TV, and the player
+ * says which way its bytes came.
  *
  * A Widevine channel plays here too, and nothing about it is asked of the analyst. The
  * backend says what the channel needs when the session starts, and this configures hls.js
@@ -33,6 +36,7 @@ import { PLAYER_METRICS_NOTE } from '../lib/constants'
 import { kbps } from '../lib/format'
 import { useSessionStore } from '../store/session'
 import { publicPath, type PlayerDrm } from '../api/client'
+import { DeliveryRouter, routedLoader, type PreviewDelivery } from '../lib/previewLoader'
 import type { PlayerEventOut } from '../ws/messages'
 
 interface Props {
@@ -40,6 +44,20 @@ interface Props {
   onEvent: (event: PlayerEventOut) => void
   /** What the backend says this channel needs. Absent or unprotected means a clear channel. */
   drm?: PlayerDrm | null
+  /** Where the preview loads from, decided by the backend at session start. */
+  preview?: PreviewDelivery | null
+}
+
+/** The line under the player that says which way the bytes came. */
+export function deliveryLine(preview: PreviewDelivery | null | undefined, switched: string[]): string {
+  if (!preview) return 'Through StreamLens'
+  if (preview.delivery === 'unavailable') return 'Preview unavailable'
+  if (preview.delivery === 'proxy' && preview.mode === 'proxy') return 'Through StreamLens (Settings)'
+  const proxied = [...new Set([...preview.proxy_hosts, ...switched])].sort()
+  if (preview.delivery === 'proxy') return `Through StreamLens: ${proxied.join(', ') || 'the master'}`
+  return proxied.length
+    ? `Direct from the CDN; through StreamLens: ${proxied.join(', ')}`
+    : 'Direct from the CDN'
 }
 
 /**
@@ -87,7 +105,7 @@ interface Overlay {
   stalls: number
 }
 
-export function Player({ src, onEvent, drm }: Props) {
+export function Player({ src, onEvent, drm, preview }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const hlsRef = useRef<Hls | null>(null)
   const stallStartRef = useRef<number | null>(null)
@@ -105,6 +123,8 @@ export function Player({ src, onEvent, drm }: Props) {
     stalls: 0,
   })
   const [error, setError] = useState<string | null>(null)
+  /* Hosts switched to the proxy while playing, beyond the ones the backend named at start. */
+  const [switched, setSwitched] = useState<string[]>([])
   const pushPlayerSample = useSessionStore((s) => s.pushPlayerSample)
   const openStall = useSessionStore((s) => s.openStall)
   const closeStall = useSessionStore((s) => s.closeStall)
@@ -124,9 +144,39 @@ export function Player({ src, onEvent, drm }: Props) {
     }
 
     setError(null)
+    setSwitched([])
     startedAtRef.current = performance.now()
     decryptedRef.current = 0
     let currentVariant = ''
+
+    if (preview) {
+      onEvent({
+        event: 'delivery',
+        details: `${deliveryLine(preview, [])}. ${preview.reason}`,
+      })
+    }
+    if (preview?.delivery === 'unavailable') {
+      /*
+       * Settings say never through StreamLens, and this stream refuses the browser. The analysis
+       * runs on the backend as it always does; only the picture and the three player charts
+       * have nothing to show.
+       */
+      setError(
+        `${preview.reason} Settings → Preferences → Preview delivery is "direct only", so ` +
+          'it is not loaded through StreamLens. The analysis runs on the backend either way.',
+      )
+      return () => {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      }
+    }
+    const router = preview
+      ? new DeliveryRouter(preview.mode, preview.proxy_template, preview.proxy_hosts, (host, why) => {
+          setSwitched((hosts) => [...hosts, host])
+          onEvent({ event: 'delivery_fallback', details: `${host} through StreamLens: ${why}` })
+        })
+      : null
 
     /*
      * Tearing down hls.js is not enough on its own. The element keeps whatever it last
@@ -179,15 +229,17 @@ export function Player({ src, onEvent, drm }: Props) {
         lowLatencyMode: false,
         enableWorker: true,
         /*
-         * Every byte the preview plays crosses the shared load balancer through /api/proxy.
-         * The analysis is measured on the server whatever the preview does, so the preview
-         * takes no more than its own box shows (`capLevelToPlayerSize`) and holds a short
-         * buffer, which cuts the video carried through the load balancer per viewer.
+         * Whatever the preview loads through /api/proxy crosses the shared load balancer, and
+         * even direct it is the analyst's own bandwidth. The analysis is measured on the
+         * server whatever the preview does, so the preview takes no more than its own box
+         * shows (`capLevelToPlayerSize`) and holds a short buffer.
          */
         capLevelToPlayerSize: true,
         maxBufferLength: 20,
         maxMaxBufferLength: 30,
         backBufferLength: 10,
+        // Straight from the CDN where the browser may; the proxy only for hosts that refuse.
+        ...(router ? { loader: routedLoader(Hls.DefaultConfig.loader, router) } : {}),
         emeEnabled: protectedStream,
         ...(protectedStream
           ? {
@@ -357,7 +409,7 @@ export function Player({ src, onEvent, drm }: Props) {
       video.removeEventListener('playing', onPlaying)
       cleanup()
     }
-  }, [src, onEvent, pushPlayerSample, openStall, closeStall, drm])
+  }, [src, onEvent, pushPlayerSample, openStall, closeStall, drm, preview])
 
   return (
     <div className="card overflow-hidden">
@@ -365,6 +417,11 @@ export function Player({ src, onEvent, drm }: Props) {
         <h3 className="card-title">Player</h3>
         <span className="chip-neutral">{PLAYER_METRICS_NOTE}</span>
       </div>
+      {src && (
+        <p className="px-4 pb-2 text-micro text-ink-muted" title={preview?.reason ?? ''}>
+          {deliveryLine(preview, switched)}
+        </p>
+      )}
       <div className="relative bg-ink">
         {/* The element is never unmounted while a session runs, so playback survives a tab change. */}
         <video ref={videoRef} controls muted playsInline className="aspect-video w-full" />

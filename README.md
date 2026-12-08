@@ -110,11 +110,26 @@ Every finding states the measurement, the root cause, the responsible party and 
   as a desktop browser measures a different response than the fleet sees. Eleven Tizen
   releases are declared, from 2.4 to 10.0, plus one desktop string for comparison; the
   default is **Tizen 10.0 (2026)**, set in **Settings → General** and overridable per
-  analysis in every form. The preview player fetches through `/api/proxy`, so its requests
-  carry the same string. The profile and the full User-Agent are recorded in the job's
+  analysis in every form. The preview player is the browser's own: playing straight from the
+  CDN it carries the browser's User-Agent, and through `/api/proxy` the Settings profile; the
+  analysis always goes out as the profile. The profile and the full User-Agent are recorded in the job's
   options, stated in the report appendix and written into the evidence bundle's `README.txt`,
   so a run can be replayed under the conditions it was measured under. The channel
   catalogue, CASCADA and the licence server keep their own.
+- **The preview plays straight from the CDN.** Only the Realtime preview player ever used
+  `/api/proxy`; the analysis is fetched by the backend itself and never crosses the load
+  balancer. At session start the backend asks the master, its first rendition and that
+  rendition's first segment exactly as a browser on this deployment would (its `Origin`, every
+  redirect hop, no `http://` media on an `https://` page), and the player loads every host that
+  answers browsers directly. A host that refuses goes through `/api/proxy`: from the first
+  request when the start-up check found it, otherwise on its first refusal (an ad server in the
+  middle of a break), and each switch appears in the event feed as *Preview delivery*. The line
+  under the player says which hosts, if any, came through StreamLens. **Settings → Preferences
+  → Preview delivery** chooses `direct-first` (the default), `direct-only` (never the proxy; a
+  stream the browser cannot load says why instead) or `proxy` (everything through StreamLens,
+  for a network whose browsers cannot reach the CDNs). Every chart is the same in every mode:
+  the player's own buffer, stalls and rung are measured by hls.js in the browser wherever the
+  bytes came from, and the other fifteen are the backend's measurements.
 - **Virtual Player Buffer.** Plus Player's own buffering configuration modelled against the
   delivery timings actually measured, so Aging and Bulk produce a rebuffering ratio with no
   player attached, and Realtime shows the model next to the real hls.js buffer. The profile
@@ -434,7 +449,7 @@ GET    /api/batch/batches/{id}/report.{csv|xlsx}      GET /api/batch/columns
 
 GET    /api/reports  ·  GET|DELETE /api/reports/{id}  ·  GET /api/reports/{id}/download
 GET    /api/jobs/{id}/evidence.zip   ·  GET /api/jobs/{id}/snapshots?variant=&at=
-GET    /api/proxy?u=<urlencoded>
+GET    /api/proxy?u=<urlencoded>             the preview player's fallback for hosts that refuse a browser
 GET|PUT /api/settings   ·  GET /api/settings/rules   ·  GET /api/health
 PUT    /api/settings/rules/{rule_id}         reassign one rule's severity; null restores it
 ```
