@@ -210,6 +210,11 @@ class LayerContext:
     # Consecutive rounds each cross-variant rule has fired in; a rule is recorded only once
     # it has held for `cross_variant_confirm_rounds` rounds in a row.
     xvar_streak: dict[str, int] = field(default_factory=dict)
+    # The latest round's MSN / DSN agreement across the ladder (`sequence.ladder_sync`), for
+    # the Realtime out-of-sync badge, and how many rounds in a row each has been out of sync:
+    # the badge confirms exactly when SEQ-008 / SEQ-009 would be recorded.
+    ladder_sync: dict[str, Any] | None = None
+    sync_streak: dict[str, int] = field(default_factory=dict)
     # Per rendition, the recent poll pairs as (from, to, media added), for MED-015.
     publication: dict[str, list[tuple[dt.datetime, dt.datetime, float]]] = field(
         default_factory=dict
@@ -1493,8 +1498,11 @@ class AnalysisSession:
         ]
         if len(snapshots) < 2:
             context.xvar_streak.clear()
+            context.sync_streak.clear()
+            context.ladder_sync = None
             return
         at = max(s.at for s in snapshots)
+        self._note_ladder_sync(context, snapshots, round_no=round_no, at=at)
         candidates = sequence_rules.check_cross_variant(
             snapshots, layer=context.layer, thresholds=self.thresholds, at=at
         )
@@ -1527,6 +1535,39 @@ class AnalysisSession:
             degraded=any(f.severity.rank >= 3 for f in confirmed),
             cause_rule_ids=[f.rule.id for f in confirmed],
         )
+
+    def _note_ladder_sync(
+        self,
+        context: LayerContext,
+        snapshots: list[sequence_rules.VariantSnapshot],
+        *,
+        round_no: int,
+        at: dt.datetime,
+    ) -> None:
+        """Keep this round's MSN / DSN agreement for the page, confirmed as the rules confirm."""
+        sync = sequence_rules.ladder_sync(snapshots, self.thresholds)
+        needed = max(1, self.thresholds.cross_variant_confirm_rounds)
+        counters: dict[str, Any] = {}
+        for name, counter in sync.items():
+            streak = context.sync_streak.get(name, 0) + 1 if counter.out_of_sync else 0
+            context.sync_streak[name] = streak
+            counters[name] = {
+                **counter.as_dict(),
+                "rounds": streak,
+                "confirmed": counter.out_of_sync and streak >= needed,
+            }
+        # The first MSN each playlist states (EXT-X-MEDIA-SEQUENCE), beside the live edge the
+        # comparison uses, so the page can show the number on the line it marks.
+        counters["msn"]["first_by_variant"] = {
+            s.variant: s.playlist.media_sequence for s in snapshots
+        }
+        context.ladder_sync = {
+            "layer": context.layer.value,
+            "round": round_no,
+            "at": at.isoformat(),
+            "confirm_rounds": needed,
+            **counters,
+        }
 
     def _incident_windows(self) -> list[tuple[str | None, dt.datetime, dt.datetime | None]]:
         return [(i.variant, i.started_at, i.ended_at) for i in self.incidents.incidents]

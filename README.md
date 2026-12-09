@@ -130,6 +130,15 @@ Every finding states the measurement, the root cause, the responsible party and 
   for a network whose browsers cannot reach the CDNs). Every chart is the same in every mode:
   the player's own buffer, stalls and rung are measured by hls.js in the browser wherever the
   bytes came from, and the other fifteen are the backend's measurements.
+- **Ladder out of sync, at a glance.** When the renditions of a Realtime run disagree on their
+  media sequence (MSN) or discontinuity sequence (DSN) number, a red **"MSN = out of sync
+  (7)"** / **"DSN = out of sync (3)"** badge appears beside the evidence tabs (the number is the
+  spread), a banner above **Child playlists** lists every rung's number and its difference from
+  the rest, and the rung that is off has its `#EXT-X-MEDIA-SEQUENCE` or
+  `#EXT-X-DISCONTINUITY-SEQUENCE` line marked in pink. It is the same measurement as the SEQ-008
+  and SEQ-009 findings — renditions requested together in one round, confirmed over
+  consecutive rounds, the thresholds from Settings (MSN spread ≥ 5, DSN spread > 2 by default)
+  — so the badge never shows without the finding behind it.
 - **Virtual Player Buffer.** Plus Player's own buffering configuration modelled against the
   delivery timings actually measured, so Aging and Bulk produce a rebuffering ratio with no
   player attached, and Realtime shows the model next to the real hls.js buffer. The profile

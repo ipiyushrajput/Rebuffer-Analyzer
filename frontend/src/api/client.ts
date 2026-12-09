@@ -1,5 +1,6 @@
 /** REST client. Paths are relative so the app works behind nginx and behind the Vite proxy. */
 
+import type { LadderSync } from '../lib/ladderSync'
 import type { PreviewDelivery } from '../lib/previewLoader'
 import type { PlaylistSnapshotData, SegmentResultData } from '../ws/messages'
 
@@ -568,9 +569,11 @@ export const endpoints = {
   stopRealtime: (id: string) => api.del<JobSummary>(`/realtime/sessions/${id}`),
   realtimeResult: (id: string) => api.get<Record<string, unknown>>(`/realtime/sessions/${id}/result`),
   realtimeManifests: (id: string) =>
-    api.get<{ manifests: { layer: string; variant: string; url: string; raw: string; at: string }[] }>(
-      `/realtime/sessions/${id}/manifests`,
-    ),
+    api.get<{
+      manifests: { layer: string; variant: string; url: string; raw: string; at: string }[]
+      /** The latest round's MSN / DSN agreement per layer (`sequence.ladder_sync`). */
+      sync?: LadderSync[]
+    }>(`/realtime/sessions/${id}/manifests`),
   realtimeSnapshot: (id: string, variant: string, at?: string) =>
     api.get<{
       variant: string

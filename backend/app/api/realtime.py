@@ -169,6 +169,12 @@ async def read_manifests(
         raise HTTPException(status_code=404, detail="Session not found")
 
     manifests: list[dict[str, Any]] = []
+    # The latest same-round MSN / DSN agreement per layer, for the out-of-sync badge.
+    sync = [
+        context.ladder_sync
+        for context in handle.session.layers.values()
+        if context.ladder_sync is not None
+    ]
     for context in handle.session.layers.values():
         if context.master is not None:
             manifests.append(
@@ -196,7 +202,7 @@ async def read_manifests(
                     "at": latest.at.isoformat(),
                 }
             )
-    return {"manifests": manifests}
+    return {"manifests": manifests, "sync": sync}
 
 
 @router.get("/sessions/{session_id}/snapshots")

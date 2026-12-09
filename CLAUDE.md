@@ -163,6 +163,14 @@ frontend/src/
   rounds. Per-rendition transitions allow what the time between polls explains: SEQ-007 the
   discontinuities that rolled off, SEQ-003 the advance `elapsed / target duration` accounts for,
   and a segment is matched by `uri_path` because CDNs re-sign the query on every response.
+  The Realtime "MSN = out of sync (n)" / "DSN = out of sync (n)" badge, the banner above Child
+  playlists and the pink `#EXT-X-MEDIA-SEQUENCE` / `#EXT-X-DISCONTINUITY-SEQUENCE` line are
+  that same measurement, never a second comparison: `sequence.ladder_sync()` (live-edge MSN of
+  the video rungs, `EXT-X-DISCONTINUITY-SEQUENCE` of every rendition, the most common value as
+  the reference) is what SEQ-008 judges, the engine keeps each layer's latest round on
+  `LayerContext.ladder_sync`, `/manifests` returns it, and the page marks a rung only once the
+  spread has held for `cross_variant_confirm_rounds` — the thresholds are Settings', MSN ≥
+  `cross_variant_msn_error_spread`, DSN > `cross_variant_dsn_tolerance`.
 - **A rule judges the stream, not the sampler.** Anything sampled independently per rendition —
   every Nth segment, a trimmed index, a decrypt that failed, the end of the run — is excluded
   from a comparison rather than counted as absent: VID-007 compares MSNs every rung sampled,

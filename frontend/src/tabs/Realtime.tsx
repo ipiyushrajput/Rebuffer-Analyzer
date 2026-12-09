@@ -61,6 +61,14 @@ import {
 } from '../lib/constants'
 import { duration, localTime, ratio } from '../lib/format'
 import { usePrefill, type ChannelPrefill } from '../lib/prefill'
+import {
+  alertForLine,
+  describe,
+  signed,
+  syncBadges,
+  variantAlert,
+  type LadderSync,
+} from '../lib/ladderSync'
 import { findingList, useSessionStore } from '../store/session'
 import type { FindingData, VerdictData } from '../ws/messages'
 import { useSessionSocket } from '../ws/useSessionSocket'
@@ -93,6 +101,8 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
   const [manifests, setManifests] = useState<
     { layer: string; variant: string; url: string; raw: string; at: string }[]
   >([])
+  // Whether the ladder's MSN / DSN agree, per layer, as the backend measured the last round.
+  const [ladderSync, setLadderSync] = useState<LadderSync[]>([])
   const [flow, setFlow] = useState<
     { raw: string; diff: string[]; at: string; variant: string } | null
   >(null)
@@ -157,6 +167,7 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
       store.reset()
       setForm(emptyForm(false))
       setManifests([])
+      setLadderSync([])
       setFlow(null)
       setReportUrl(null)
       setOpenFinding(null)
@@ -193,7 +204,10 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
     const load = async () => {
       try {
         const data = await endpoints.realtimeManifests(store.sessionId!)
-        if (!cancelled) setManifests(data.manifests)
+        if (!cancelled) {
+          setManifests(data.manifests)
+          setLadderSync(data.sync ?? [])
+        }
       } catch {
         /* a transient manifest fetch failure never interrupts the session */
       }
@@ -506,7 +520,27 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
           {/* --- evidence ------------------------------------------------------ */}
           <Card>
             <div className="px-2 pt-1">
-              <Tabs tabs={EVIDENCE_TABS} value={evidenceTab} onChange={setEvidenceTab} />
+              <Tabs
+                tabs={EVIDENCE_TABS}
+                value={evidenceTab}
+                onChange={setEvidenceTab}
+                aside={syncBadges(ladderSync).map((badge) => (
+                  <button
+                    key={badge.key}
+                    type="button"
+                    title={badge.title}
+                    onClick={() => setEvidenceTab('variants')}
+                    className={cx(
+                      'rounded-full border px-2.5 py-0.5 font-mono text-micro font-semibold',
+                      badge.pending
+                        ? 'border-violet-200 bg-violet-50 text-violet-700'
+                        : 'border-pink-300 bg-pink-50 text-pink-600',
+                    )}
+                  >
+                    {badge.text}
+                  </button>
+                ))}
+              />
             </div>
 
             {/* Panels are hidden with CSS rather than unmounted, so the video ref survives. */}
@@ -531,18 +565,48 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
                 evidenceTab === 'variants' ? 'grid gap-3 p-4 lg:grid-cols-2' : 'panel-hidden',
               )}
             >
-              {variantManifests.map((manifest) => (
-                <ManifestViewer
-                  key={`${manifest.layer}:${manifest.variant}`}
-                  title={`${manifest.variant} (${manifest.layer})`}
-                  raw={manifest.raw}
-                  url={manifest.url}
-                  at={manifest.at}
-                  highlight={(line) =>
-                    line.startsWith('#EXT-X-DISCONTINUITY') || line.startsWith('#EXT-X-CUE')
-                  }
-                />
-              ))}
+              {ladderSync.flatMap((layer) =>
+                (['msn', 'dsn'] as const)
+                  .filter((name) => layer[name].confirmed)
+                  .map((name) => (
+                    <p
+                      key={`${layer.layer}:${name}`}
+                      role="alert"
+                      className="rounded-tile border border-pink-200 bg-pink-50 px-3 py-2 text-small text-pink-700 lg:col-span-2"
+                    >
+                      <span className="font-semibold">
+                        {ladderSync.length > 1 ? `${layer.layer} · ` : ''}
+                        {name === 'msn' ? 'MSN' : 'DSN'} out of sync
+                      </span>{' '}
+                      — spread {layer[name].spread} ({name === 'msn' ? '≥' : '>'} tolerance{' '}
+                      {layer[name].tolerance}) for {layer[name].rounds} rounds:{' '}
+                      <span className="font-mono text-micro">{describe(layer[name])}</span>
+                    </p>
+                  )),
+              )}
+              {variantManifests.map((manifest) => {
+                const alert = variantAlert(ladderSync, manifest.layer, manifest.variant)
+                const offBy = [
+                  alert.msn !== null ? `MSN ${signed(alert.msn)}` : '',
+                  alert.dsn !== null ? `DSN ${signed(alert.dsn)}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+                return (
+                  <ManifestViewer
+                    key={`${manifest.layer}:${manifest.variant}`}
+                    title={`${manifest.variant} (${manifest.layer})`}
+                    raw={manifest.raw}
+                    url={manifest.url}
+                    at={manifest.at}
+                    badge={offBy || null}
+                    alert={(line) => alertForLine(line, alert)}
+                    highlight={(line) =>
+                      line.startsWith('#EXT-X-DISCONTINUITY') || line.startsWith('#EXT-X-CUE')
+                    }
+                  />
+                )
+              })}
               {variantManifests.length === 0 && (
                 <div className="lg:col-span-2">
                   <EmptyState

@@ -205,13 +205,16 @@ export function Tabs<T extends string>({
   tabs,
   value,
   onChange,
+  aside,
 }: {
   tabs: { id: T; label: ReactNode }[]
   value: T
   onChange: (id: T) => void
+  /** Shown at the end of the tab row, e.g. a status every tab's contents share. */
+  aside?: ReactNode
 }) {
   return (
-    <div className="flex flex-wrap gap-1 border-b border-surface-line" role="tablist">
+    <div className="flex flex-wrap items-center gap-1 border-b border-surface-line" role="tablist">
       {tabs.map((tab) => {
         const active = tab.id === value
         return (
@@ -232,6 +235,7 @@ export function Tabs<T extends string>({
           </button>
         )
       })}
+      {aside && <div className="ml-auto flex flex-wrap items-center gap-1.5 py-1.5">{aside}</div>}
     </div>
   )
 }
