@@ -150,6 +150,7 @@ const GROUPS: { id: GroupId; title: string; keys: string[] }[] = [
     keys: [
       'cascada_rebuffering_threshold_pct',
       'cascada_error_threshold_per_min',
+      'viewership_constant_band_pct',
       'cascada_window_days',
       'cascada_scan_concurrency',
       'cascada_cache_ttl_minutes',
