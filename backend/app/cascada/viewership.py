@@ -45,6 +45,11 @@ HISTORICAL_METRIC = "viewing_time"
 # The historical unit when the answer does not state one: CASCADA's unit table says hours.
 HISTORICAL_UNIT = "hours"
 
+# CASCADA answers the realtime call in seconds of viewing per minute. Both sources are stated in
+# hours, so a week reads the same whichever one measured it: 11535334 s is 3204 h, "3K".
+SECONDS_UNITS = frozenset({"s", "sec", "secs", "second", "seconds"})
+SECONDS_PER_HOUR = 3600.0
+
 DROPPED = "Dropped"
 CONSTANT = "Constant"
 INCREASED = "Increased"
@@ -191,25 +196,44 @@ def _matching(service_id: str, source: str, window: Window) -> Any:
     )
 
 
+def in_hours(unit: str, points: list[Point]) -> tuple[str, list[Point]]:
+    """Points stated in seconds, restated in hours; any other unit is returned as it was."""
+    if unit.strip().lower() not in SECONDS_UNITS:
+        return unit, points
+    return HISTORICAL_UNIT, [
+        Point(p.at, None if p.value is None else p.value / SECONDS_PER_HOUR) for p in points
+    ]
+
+
+def _hours(entry: ViewershipWindow) -> ViewershipWindow:
+    unit, origin = in_hours(entry.unit, entry.origin)
+    _, comparison = in_hours(entry.unit, entry.comparison)
+    entry.unit, entry.origin, entry.comparison = unit, origin, comparison
+    return entry
+
+
 def _from_row(row: CascadaViewershipSample) -> ViewershipWindow:
     series = row.series if isinstance(row.series, dict) else {}
     fetched = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=dt.UTC)
-    return ViewershipWindow(
-        service_id=row.service_id,
-        channel_name=row.channel_name,
-        country=row.country or "",
-        source=row.source,
-        window=Window(
-            start=dt.datetime.fromtimestamp(row.window_from, dt.UTC),
-            end=dt.datetime.fromtimestamp(row.window_to, dt.UTC),
-        ),
-        unit=str(series.get("unit") or VIEWERSHIP.unit),
-        origin=points_from(series.get("origin")),
-        comparison=points_from(series.get("comparison")),
-        fetched_at=fetched,
-        truncated=row.truncated,
-        cached=True,
-        details=dict(series.get("details") or {}),
+    # A window stored before viewing time was restated in hours still holds seconds.
+    return _hours(
+        ViewershipWindow(
+            service_id=row.service_id,
+            channel_name=row.channel_name,
+            country=row.country or "",
+            source=row.source,
+            window=Window(
+                start=dt.datetime.fromtimestamp(row.window_from, dt.UTC),
+                end=dt.datetime.fromtimestamp(row.window_to, dt.UTC),
+            ),
+            unit=str(series.get("unit") or VIEWERSHIP.unit),
+            origin=points_from(series.get("origin")),
+            comparison=points_from(series.get("comparison")),
+            fetched_at=fetched,
+            truncated=row.truncated,
+            cached=True,
+            details=dict(series.get("details") or {}),
+        )
     )
 
 
@@ -274,17 +298,19 @@ async def write(entry: ViewershipWindow) -> None:
 def from_series(
     *, service_id: str, channel_name: str, country: str, series: ChannelSeries, window: Window
 ) -> ViewershipWindow:
-    return ViewershipWindow(
-        service_id=service_id,
-        channel_name=channel_name,
-        country=country,
-        source=REALTIME,
-        window=window,
-        unit=series.unit,
-        origin=series.origin,
-        comparison=series.comparison,
-        fetched_at=dt.datetime.now(dt.UTC),
-        truncated=series.truncated,
+    return _hours(
+        ViewershipWindow(
+            service_id=service_id,
+            channel_name=channel_name,
+            country=country,
+            source=REALTIME,
+            window=window,
+            unit=series.unit,
+            origin=series.origin,
+            comparison=series.comparison,
+            fetched_at=dt.datetime.now(dt.UTC),
+            truncated=series.truncated,
+        )
     )
 
 

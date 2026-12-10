@@ -140,6 +140,13 @@ class Thresholds(BaseModel):
     cross_variant_duration_tolerance_s: float = 0.1
     # SEQ-012: the most two rungs' program date time may differ at the same media sequence.
     cross_variant_pdt_tolerance_s: float = 1.0
+    # ADS-005: how far a break's delivered EXTINF total, CUE-OUT to CUE-IN, may differ from the
+    # duration its CUE-OUT declares. ADS-009 uses the same allowance between the in-band
+    # SCTE-35 break duration and the playlist cue.
+    ad_break_duration_tolerance_s: float = 1.0
+    # ADS-007 / ADS-008: how many segments apart an in-band SCTE-35 splice and a playlist cue may
+    # sit and still be one signal. A splice is carried at, or a preroll before, the break.
+    ad_cue_match_segments: int = 3
     # AUD-007: how far audio may move against video across a run of matched pairs on a demuxed
     # rung — the larger of the floor and the fraction of the span measured.
     av_drift_min_s: float = 0.5
@@ -363,6 +370,12 @@ class Settings(BaseSettings):
     rba_sms_auth_max_cache_s: int = 0
     # How long a token SMS refused is refused without asking again.
     rba_sms_auth_refused_cache_s: int = 60
+    # Who may use StreamLens among SMS's users: `getUserRoles` lists the SMS menu headers a user
+    # has, and only a user holding this one is let in. Empty lets every signed-in user in.
+    rba_sms_roles_path: str = "/sms/v1/roles/getUserRoles"
+    rba_sms_required_header: str = "Settings"
+    # The SMS home page: the rail's Home and Logout, and where a refused user is sent.
+    rba_sms_home_path: str = "/portalOptions"
 
     rba_data_dir: Path = BACKEND_ROOT / "var"
     rba_reports_dir: Path = BACKEND_ROOT / "var" / "reports"
@@ -535,6 +548,12 @@ class Settings(BaseSettings):
     def login_url(self) -> str:
         """Where a visitor without a valid SMS login is sent: the SMS home page."""
         return f"{self.sms_origin}/"
+
+    @property
+    def home_url(self) -> str:
+        """The SMS home page, e.g. https://sridtvplus-sms.samsungcloud.tv/portalOptions."""
+        path = self.rba_sms_home_path.strip() or "/"
+        return f"{self.sms_origin}{path if path.startswith('/') else '/' + path}"
 
     @property
     def cors_origins(self) -> list[str]:

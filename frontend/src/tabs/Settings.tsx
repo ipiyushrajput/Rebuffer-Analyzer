@@ -87,6 +87,9 @@ const GROUPS: { id: GroupId; title: string; keys: string[] }[] = [
       'segment_extinf_absolute_max_s',
       'playlist_cache_max_age_factor',
       'master_repoll_interval_s',
+      // Ad breaks: followed from CUE-OUT to CUE-IN across polls.
+      'ad_break_duration_tolerance_s',
+      'ad_cue_match_segments',
     ],
   },
   {

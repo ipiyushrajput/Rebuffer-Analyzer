@@ -238,8 +238,24 @@ def test_nothing_under_the_prefix_is_served_without_the_sms_login_but_healthz() 
     for location in (f"location {base}/api/", f"location {base}/ws/"):
         assert "error_page 401 = @streamlens_refused;" in bodies[location]
         assert "proxy_set_header X-StreamLens-User $sl_user;" in bodies[location]
-    # SMS that cannot answer (403 from the check) and a backend that is down (500) let nobody in.
-    assert snippet.count("error_page 403 500 = @streamlens_unverifiable;") == 4
+    # A 403 from the check is a user without the role, or SMS that cannot answer; a backend
+    # that is down is 500. Neither lets anyone in.
+    assert "error_page 403 500 = @streamlens_page_403;" in bodies[f"location {base}/"]
+    assert snippet.count("error_page 403 500 = @streamlens_api_403;") == 3
+    for location in (
+        f"location = {base}/health",
+        f"location {base}/api/",
+        f"location {base}/ws/",
+        f"location {base}/",
+    ):
+        assert "auth_request_set $sl_denied $upstream_http_x_streamlens_denied;" in bodies[location]
+        assert "auth_request_set $sl_home $upstream_http_x_sms_home;" in bodies[location]
+    for handler in ("location @streamlens_page_403", "location @streamlens_api_403"):
+        # Only the role header makes it "Access Denied"; anything else is a 503.
+        assert 'if ($sl_denied = "role")' in bodies[handler]
+        assert "return 503" in bodies[handler]
+        assert "Access Denied" in bodies[handler]
+    assert "url=$sl_home" in bodies["location @streamlens_page_403"]
     assert "return 302 $sl_login;" in bodies["location @streamlens_login"]
 
 

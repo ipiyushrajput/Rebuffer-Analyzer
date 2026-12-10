@@ -171,6 +171,21 @@ frontend/src/
   `LayerContext.ladder_sync`, `/manifests` returns it, and the page marks a rung only once the
   spread has held for `cross_variant_confirm_rounds` — the thresholds are Settings', MSN ≥
   `cross_variant_msn_error_spread`, DSN > `cross_variant_dsn_tolerance`.
+- **An ad break is followed from CUE-OUT to CUE-IN across polls, never judged one window at a
+  time.** A 120 s break outlasts a five-segment window, so `app/analysis/ad_breaks.py`
+  (`AdBreakTracker`, one per rendition on `LayerContext.ad_breaks`) keeps every segment seen by
+  media sequence number and walks each once. `#EXT-X-CUE-OUT-CONT` is its own tag
+  (`Segment.cue_out_cont`) and never opens a break; it once matched `startswith("#EXT-X-CUE-OUT")`
+  and every window of CONT lines read as a new break. ADS-005 is judged only when the CUE-OUT and
+  every segment to the CUE-IN were seen (the CUE-IN segment is content and not counted); a break
+  the run joined mid-way is measured from its CONT's `ElapsedTime` for ADS-010 and never judged
+  for duration. ADS-003 fires only where the segment source (host, or directory with numbers
+  generalised) changes at a cue without EXT-X-DISCONTINUITY: cue tags around one encode are
+  markers and need none, and a timestamp jump without one is SEG-008 / SEG-010. ADS-007 / 008 / 009
+  compare in-band SCTE-35 with every ad marker (CUE-*, SCTE-35 DATERANGE, EXT-OATCLS-SCTE35,
+  EXT-X-SCTE35, EXT-X-SPLICEPOINT-SCTE35) within `ad_cue_match_segments`, and only once every
+  segment in the span was listed (007) or sampled and read (008). The tolerance is
+  `ad_break_duration_tolerance_s`.
 - **A rule judges the stream, not the sampler.** Anything sampled independently per rendition —
   every Nth segment, a trimmed index, a decrypt that failed, the end of the run — is excluded
   from a comparison rather than counted as absent: VID-007 compares MSNs every rung sampled,
@@ -221,6 +236,21 @@ frontend/src/
   reaching the backend directly (exempt: the check itself, `/api/health*`, `/api/metrics`), and
   a WebSocket from another origin is refused. The rail's health poll runs once an hour
   (`HEALTH_POLL_MS`) and on focus.
+- **A valid SMS login is not enough: StreamLens is for SMS users holding the `Settings` menu.**
+  After `isAuthenticated` passes, `app/auth.py::_ask_roles` asks `GET /sms/v1/roles/getUserRoles`
+  with the same token and headers and lets the user in only when `Result.headers[].headerName`
+  lists `RBA_SMS_REQUIRED_HEADER` (default `Settings`; a service named Settings under another
+  header is not it). Without it the verdict is `FORBIDDEN`: remembered like a refusal (a
+  minute, so a role granted in SMS takes effect), answered by `/api/auth/verify` as 403 with
+  `X-StreamLens-Denied: role` and `X-SMS-Home`, which the nginx template reads
+  (`auth_request_set $sl_denied` / `$sl_home`) to tell it from "SMS cannot answer" (403 without
+  them, shown as 503): a page gets an "Access Denied" page that returns to the SMS home after
+  five seconds, an API call 403 JSON with `access_denied` / `home_url`, which `src/api/client.ts`
+  covers with the same message before leaving. A role lookup that cannot answer lets nobody in
+  and is never remembered. The SMS home is `settings.home_url` (`RBA_SMS_HOME_PATH`,
+  `/portalOptions`, on the environment's SMS origin). `PageHeader` carries `UserMenu` at the top
+  right of every page: Home and the profile (knox ID on hover, Logout), both to that home, from
+  `GET /api/auth/me`.
 - **StreamLens lives under `/streamlens/`, never at `/`.** The frontend machine serves other
   things, so the UI, the API and the WebSockets are `/streamlens/`, `/streamlens/api/…` and
   `/streamlens/ws/…`, plus `/streamlens/health` (the backend's health) and
@@ -452,8 +482,9 @@ frontend/src/
   settings, default MED-004 / MED-014 / MED-016) are left out, and nothing about spikes,
   aging or correlation enters them. The correlation stays on the item and in its own sheet.
 - **Viewership is CASCADA's third metric and never decides a verdict.** Realtime is the same
-  GET with `target_metrics[]=view_time_in_sec`, answered under `viewing_time` (`series.VIEWERSHIP`,
-  unit as CASCADA states it); historical is the daily POST with `target_metrics: ["viewing_time"]`
+  GET with `target_metrics[]=view_time_in_sec`, answered under `viewing_time` in seconds and
+  restated in hours (`viewership.in_hours`, a stored window included), so both sources read in
+  hours and 11,535,334 s is 3,204 h, "3K"; historical is the daily POST with `target_metrics: ["viewing_time"]`
   over fourteen complete days, split into this week and last week (`app/cascada/viewership.py`,
   hours per day). Windows live in `cascada_viewership_samples`. `viewership.change()` reads
   within ±`viewership_constant_band_pct` (10) as "Constant", else "Dropped|Increased <compact>

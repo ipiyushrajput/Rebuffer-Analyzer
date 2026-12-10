@@ -32,9 +32,58 @@ export function loginRedirect(status: number, detail: unknown): string | null {
   return url
 }
 
+/**
+ * A signed-in SMS user without the StreamLens role: the server answered 403 with
+ * `access_denied` and named the SMS home page. Only an http(s) URL is followed.
+ */
+export function accessDeniedHome(status: number, detail: unknown): string | null {
+  if (status !== 403 || typeof detail !== 'object' || detail === null) return null
+  const body = detail as { access_denied?: unknown; home_url?: unknown }
+  if (body.access_denied !== true) return null
+  const url = body.home_url
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null
+  return url
+}
+
+/** How long "Access Denied" stays on screen before the page returns to SMS. */
+export const ACCESS_DENIED_REDIRECT_MS = 4000
+
+/** Cover the page with "Access Denied", then go to the SMS home page. Shown once. */
+export function showAccessDenied(home: string): void {
+  if (typeof document === 'undefined' || document.getElementById('access-denied')) return
+  const cover = document.createElement('div')
+  cover.id = 'access-denied'
+  cover.setAttribute('role', 'alertdialog')
+  cover.setAttribute('aria-labelledby', 'access-denied-title')
+  cover.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-surface-sunken/95 px-4'
+  const card = document.createElement('div')
+  card.className = 'max-w-sm rounded-xl border border-surface-line bg-white px-8 py-7 text-center'
+  const title = document.createElement('h1')
+  title.id = 'access-denied-title'
+  title.className = 'text-section text-pink-600'
+  title.textContent = 'Access Denied'
+  const text = document.createElement('p')
+  text.className = 'mt-2 text-small text-ink-soft'
+  text.textContent = 'Your SMS account does not have access to StreamLens. Returning to SMS.'
+  const link = document.createElement('a')
+  link.className = 'mt-4 inline-block text-small font-semibold text-brand-600'
+  link.href = home
+  link.textContent = 'Go to SMS now'
+  card.append(title, text, link)
+  cover.append(card)
+  document.body.append(cover)
+  window.setTimeout(() => window.location.assign(home), ACCESS_DENIED_REDIRECT_MS)
+}
+
 function redirectToLogin(status: number, detail: unknown): void {
+  if (typeof window === 'undefined') return
   const url = loginRedirect(status, detail)
-  if (url && typeof window !== 'undefined') window.location.assign(url)
+  if (url) {
+    window.location.assign(url)
+    return
+  }
+  const home = accessDeniedHome(status, detail)
+  if (home) showAccessDenied(home)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -581,8 +630,17 @@ export interface RulePrecision {
   precision: number | null
 }
 
+/** Who is signed in, and the SMS home page the header's Home and Logout lead to. */
+export interface AuthMe {
+  user: string
+  login_required: boolean
+  home_url: string
+  logout_url: string
+}
+
 export const endpoints = {
   health: () => api.get<Record<string, unknown>>('/health'),
+  authMe: () => api.get<AuthMe>('/auth/me'),
 
   createRealtime: (body: unknown) => api.post<RealtimeSession>('/realtime/sessions', body),
 

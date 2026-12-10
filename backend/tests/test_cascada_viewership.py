@@ -118,9 +118,11 @@ def test_the_realtime_answer_is_read_from_viewing_time() -> None:
         service_id="US17000208H", channel_name="BABY SHARK TV", country="US", series=parsed,
         window=window,
     )  # fmt: skip
-    assert entry.average == pytest.approx(11_539_944.943 * 0.5)
-    assert entry.previous_average == pytest.approx(11_539_944.943)
-    assert entry.change(T).text == "Dropped 5.7M (-50%)"
+    # CASCADA answers in seconds; both sources are stated in hours.
+    assert entry.unit == "hours"
+    assert entry.average == pytest.approx(11_539_944.943 * 0.5 / 3600)
+    assert entry.previous_average == pytest.approx(11_539_944.943 / 3600)
+    assert entry.change(T).text == "Dropped 1K (-50%)"
     body = entry.as_dict()
     assert body["metric"] == "viewership" and body["granularity"] == "minute"
     assert len(body["origin"]) == 3 and len(body["comparison"]) == 3
@@ -348,3 +350,13 @@ async def test_the_batch_step_stores_each_channels_viewership(
     assert stored["A"]["high_rr_last_week"] is True
     assert stored["A"]["change"]["text"] == "Dropped 100K (-33%)"
     assert logged == ["Viewership measured for 1 of 1 selected channel(s)."]
+
+
+def test_seconds_are_restated_in_hours_and_other_units_are_left_alone() -> None:
+    at = dt.datetime(2026, 12, 7, tzinfo=dt.UTC)
+    unit, points = viewership.in_hours("seconds", [Point(at, 11_535_334.111), Point(at, None)])
+    assert unit == "hours"
+    assert points[0].value == pytest.approx(3204.2595, abs=1e-4)
+    assert points[1].value is None
+    assert viewership.compact(points[0].value) == "3K"
+    assert viewership.in_hours("hours", [Point(at, 5.0)]) == ("hours", [Point(at, 5.0)])

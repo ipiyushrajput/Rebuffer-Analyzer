@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { loginRedirect } from '../api/client'
+import { accessDeniedHome, loginRedirect } from '../api/client'
 
 export type Step =
   | { kind: 'download' }
@@ -21,6 +21,9 @@ export type Step =
 export function nextStep(status: number, body: unknown): Step {
   const login = loginRedirect(status, body)
   if (login) return { kind: 'login', url: login }
+  // A user without the StreamLens role leaves for the SMS home page the same way.
+  const home = accessDeniedHome(status, body)
+  if (home) return { kind: 'login', url: home }
   const data = (typeof body === 'object' && body !== null ? body : {}) as {
     ready?: boolean
     retry_after_s?: number

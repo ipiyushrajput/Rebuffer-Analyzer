@@ -25,6 +25,7 @@ from app.analysis import attribution, av_pairing, correlate, vpb
 from app.analysis import evidence as evidence_store
 from app.analysis import recorder as recorder_module
 from app.analysis import replay as replay_module
+from app.analysis.ad_breaks import AdBreakTracker
 from app.analysis.collectors.playlist_poller import (
     MIN_POLL_INTERVAL_S,
     LadderPoller,
@@ -40,7 +41,6 @@ from app.analysis.collectors.segment_sampler import (
 )
 from app.analysis.layout import LadderLayout
 from app.analysis.layout import detect as detect_layout
-from app.analysis.rules import ads as ads_rules
 from app.analysis.rules import catalogue as R
 from app.analysis.rules import master as master_rules
 from app.analysis.rules import media_playlist as media_rules
@@ -220,6 +220,8 @@ class LayerContext:
         default_factory=dict
     )
     samplers: dict[str, SegmentSampler] = field(default_factory=dict)
+    # Per rendition, every ad break followed from CUE-OUT to CUE-IN across polls.
+    ad_breaks: dict[str, AdBreakTracker] = field(default_factory=dict)
     state_machines: dict[str, media_rules.PlaylistStateMachine] = field(default_factory=dict)
     histories: dict[str, segment_rules.RungHistory] = field(default_factory=dict)
     buffers: dict[str, vpb.VirtualPlayerBuffer] = field(default_factory=dict)
@@ -1014,11 +1016,10 @@ class AnalysisSession:
                 thresholds=self.thresholds,
             )
         )
-        await self._record(
-            ads_rules.check_cue_windows(
-                playlist, variant=variant, layer=layer, thresholds=self.thresholds
-            )
+        tracker = context.ad_breaks.setdefault(
+            variant, AdBreakTracker(variant=variant, layer=layer)
         )
+        await self._record(tracker.observe(playlist, thresholds=self.thresholds, at=snapshot.at))
 
         previous = target.previous
         if previous is not None and previous.playlist is not None:
@@ -1312,8 +1313,17 @@ class AnalysisSession:
                 )
             )
 
-        if self.options.enabled("scte35_inband") and sample.analysis.scte35:
-            windows = scte35.extract_cue_windows(snapshot.playlist) if snapshot.playlist else []
+        ad_tracker = context.ad_breaks.get(variant)
+        if self.options.enabled("scte35_inband") and ad_tracker is not None:
+            # Every sampled segment is reported, splice or none, so a segment the sampler
+            # skipped is never read as one carrying no splice.
+            analysis = sample.analysis
+            readable = (
+                sample.available
+                and analysis.container == "ts"
+                and bool(analysis.pmt_present)
+                and analysis.parse_error is None
+            )
             inband = [
                 scte35.SpliceInfo(
                     command_type=item.get("command_type", -1),
@@ -1322,14 +1332,14 @@ class AnalysisSession:
                     break_duration_s=item.get("break_duration_s"),
                     segmentation_type_id=item.get("segmentation_type_id"),
                 )
-                for item in sample.analysis.scte35
+                for item in analysis.scte35
             ]
             await self._record(
-                ads_rules.check_cue_agreement(
-                    inband=inband,
-                    playlist_windows=windows,
-                    variant=variant,
-                    layer=layer,
+                ad_tracker.observe_sample(
+                    msn=sample.msn,
+                    splices=inband,
+                    readable=readable,
+                    thresholds=self.thresholds,
                     at=sample.completed_at,
                 )
             )

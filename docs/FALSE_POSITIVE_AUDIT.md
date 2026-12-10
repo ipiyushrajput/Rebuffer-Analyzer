@@ -63,6 +63,9 @@ answers fall into three groups:
 | ADS-005 delivered break ≠ declared | Every correctly signalled break | `EXT-X-CUE-IN` precedes the first segment *after* the break, and that segment was counted (+1 segment). | The CUE-IN segment is not counted. |
 | ADS-010 CUE-OUT without CUE-IN | Every break still running at the live edge | An open break was reported as unbalanced. | Fires only once the open break has delivered more than its declared duration plus one segment. |
 | ADS-006 ad segment over target duration | 6.006 s under `TARGETDURATION:6` | Raw EXTINF was compared with the integer target. | RFC 8216: the rounded EXTINF is compared. The CUE-IN segment is no longer counted as part of the break. |
+| ADS-005 / ADS-010 / ADS-003 on a break longer than the window | Every break whose CUE-OUT rolled off before its CUE-IN arrived | `#EXT-X-CUE-OUT-CONT` matched `startswith("#EXT-X-CUE-OUT")`, so a window holding only CONT lines opened a break at its first CONT, with no discontinuity there, and closed it with a part of the break as its total. Each window was also judged on its own. | CONT is its own tag and never opens a break. `AdBreakTracker` follows each break across every poll by media sequence number; ADS-005 is judged only for a break whose CUE-OUT and every segment to its CUE-IN were seen. A break joined mid-way is measured from the `ElapsedTime` its CONT states and its duration is not judged. |
+| ADS-003 cue without a discontinuity | Every origin that marks breaks with CUE-OUT / CUE-IN and splices nothing | A cue boundary without EXT-X-DISCONTINUITY was read as a defect. Markers around segments of one encode need no discontinuity. | Fires only where the segment source (host, or directory with numbers generalised) changes at the cue and no discontinuity is there. A timestamp jump without one is SEG-008 / SEG-010. |
+| ADS-007 / ADS-008 in-band against playlist | A splice carried a preroll before its cue; a playlist using DATERANGE or EXT-OATCLS-SCTE35; a sampled segment carrying only `splice_null` | The comparison ran per sample against the CUE-OUT windows of one playlist. | Judged per splice and per cue across polls, within `ad_cue_match_segments`; every SCTE-35 marker counts; ADS-008 only once every segment in the span was sampled and read. |
 
 **Segment redirects (verified, not a defect).** Segments are followed through 301/302/303/307/308
 manually:
@@ -110,5 +113,5 @@ and do not depend on poll timing, sampling coverage or the analyzer host:
 - **A/V:** AV-001, AV-002, AV-004, AV-005. On demuxed rungs they run on sequence-matched pairs (INFO-006 when matched by time).
 - **Video:** VID-002 to VID-006, VID-008, VID-009.
 - **TLS and HTTP status:** TLS-001 to TLS-005, NET-002, NET-003, HTTP-004 to HTTP-009, HTTP-013 to HTTP-015.
-- **Ads and subtitles:** ADS-002, ADS-003, ADS-007, ADS-008, ADS-009; SUB-003, SUB-005, SUB-006, SUB-007.
+- **Ads and subtitles:** ADS-002, ADS-009; SUB-003, SUB-005, SUB-006, SUB-007.
 - **Coverage statements:** INFO-001 to INFO-008 and every `*-900` PASS rule.

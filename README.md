@@ -258,7 +258,17 @@ Outside `local`, StreamLens has no login of its own: it opens from SMS, and ever
 (`cnamet`). nginx asks the backend (`auth_request`), the backend asks SMS
 (`POST /sms/v1/auth/isAuthenticated`) once per login and trusts the answer until the token
 expires (an SMS logout does not revoke it), and a visitor without a valid login is sent to
-the SMS sign-in page. A request that changes something from another site's page is refused,
+the SMS sign-in page.
+
+**Who may use it.** A valid SMS login is not enough. With the same token the backend asks SMS
+`GET /sms/v1/roles/getUserRoles`, and only a user whose roles list the **Settings** menu header
+(`RBA_SMS_REQUIRED_HEADER`) is let in. Anyone else sees **Access Denied** and is returned to the
+SMS home page (`/portalOptions` on the environment's SMS origin, `RBA_SMS_HOME_PATH`) after five
+seconds. A denial is remembered for a minute, so a role granted in SMS takes effect within one.
+Every page carries two round buttons at the top right: **Home** (the SMS home page) and the
+**profile**, which shows the user's knox ID on hover and offers **Logout** (to the SMS home page).
+
+A request that changes something from another site's page is refused,
 since the cookie carries no `SameSite`. Only
 `/streamlens/healthz` is open, for the load balancer. See
 [`docs/SETUP.md`](docs/SETUP.md#sms-login).

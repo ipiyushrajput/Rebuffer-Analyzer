@@ -26,6 +26,26 @@ VERIFY = "sms/v1/auth/isAuthenticated"
 PASS = json.dumps(
     {"UserData": {"userId": "test-user-id", "knoxId": "test.knox"}, "Status": "Pass"}
 ).encode()
+ROLES = "sms/v1/roles/getUserRoles"
+
+
+def roles(*headers: str, status: str = "Pass") -> bytes:
+    """A getUserRoles answer listing these SMS menu headers, shaped as SMS shapes it."""
+    entries = [
+        {
+            "headerName": name,
+            "icon": "<CharacterAuthorizeIcon />",
+            "path": None,
+            "permissions": None,
+            "services": [{"serviceName": name, "path": "/x", "permissions": ["GET"]}],
+        }
+        for name in headers
+    ]
+    return json.dumps({"Result": {"headers": entries}, "Status": status}).encode()
+
+
+WITH_SETTINGS = roles("Dashboard", "Monitoring", "Settings", "Channel QC")
+WITHOUT_SETTINGS = roles("Dashboard", "Monitoring", "Channel QC")
 
 
 def fake_jwt(exp: float | None = None, **claims: Any) -> str:
@@ -48,6 +68,7 @@ def sms(origin: FixtureServer, monkeypatch: pytest.MonkeyPatch) -> Iterator[Fixt
     monkeypatch.setattr(settings, "rba_sms_base_url", origin.base_url)
     monkeypatch.setattr(settings, "rba_sms_timeout_s", 2.0)
     origin.add(VERIFY, Route(body=PASS, content_type="application/json"))
+    origin.add(ROLES, Route(body=WITH_SETTINGS, content_type="application/json"))
     auth.clear_cache()
     yield origin
     auth.clear_cache()
@@ -447,3 +468,176 @@ def test_local_does_not_check_where_a_post_came_from(origin: FixtureServer) -> N
     with TestClient(create_app()) as client:
         status = client.post("/api/settings", content=b"{}", headers={"Origin": THEIRS})
         assert status.status_code not in (401, 403)
+
+
+# -- the SMS role: who among SMS's users may use StreamLens ------------------------------
+
+
+def _role_calls(origin: FixtureServer) -> list[dict[str, Any]]:
+    return [e for e in origin.request_log if e["path"] == "/" + ROLES]
+
+
+def test_a_user_holding_the_settings_header_is_let_in(sms: FixtureServer) -> None:
+    token = fake_jwt(time.time() + 3600)
+    verdict = _verify(token)
+    assert verdict.allowed and verdict.user == "test.knox"
+    (call,) = _role_calls(sms)
+    assert call.get("method", "GET") == "GET"  # the fixture logs a method only for POST
+    # The same token, sent as SMS's own pages send it.
+    assert call["headers"]["Cookie"] == f"cnamet={token}"
+    assert call["headers"]["X-Access-Token"] == token
+    assert call["headers"]["Menu"] == "Login"
+
+
+def test_a_user_without_the_settings_header_is_denied(sms: FixtureServer) -> None:
+    sms.add(ROLES, Route(body=WITHOUT_SETTINGS, content_type="application/json"))
+    verdict = _verify(fake_jwt(time.time() + 3600))
+    assert verdict.status == auth.FORBIDDEN
+    assert verdict.reason.startswith("Access Denied")
+
+
+def test_a_service_named_settings_under_another_header_is_not_the_role(sms: FixtureServer) -> None:
+    body = json.dumps(
+        {
+            "Result": {
+                "headers": [
+                    {
+                        "headerName": "Monitoring",
+                        "services": [{"serviceName": "Settings", "path": "/settings"}],
+                    }
+                ]
+            },
+            "Status": "Pass",
+        }
+    ).encode()
+    sms.add(ROLES, Route(body=body, content_type="application/json"))
+    assert _verify(fake_jwt(time.time() + 3600)).status == auth.FORBIDDEN
+
+
+def test_a_role_lookup_that_does_not_say_pass_is_denied(sms: FixtureServer) -> None:
+    sms.add(ROLES, Route(body=roles("Settings", status="Fail"), content_type="application/json"))
+    assert _verify(fake_jwt(time.time() + 3600)).status == auth.FORBIDDEN
+
+
+def test_a_role_service_that_cannot_answer_lets_nobody_in_and_is_asked_again(
+    sms: FixtureServer,
+) -> None:
+    sms.add(ROLES, Route(body=b"down", status=502, content_type="text/plain"))
+    token = fake_jwt(time.time() + 3600)
+    assert _verify(token).status == auth.UNVERIFIABLE
+    assert _verify(token).status == auth.UNVERIFIABLE
+    assert len(_role_calls(sms)) == 2
+
+
+def test_a_role_lookup_refusing_the_token_is_a_refused_login(sms: FixtureServer) -> None:
+    sms.add(ROLES, Route(body=b"{}", status=401, content_type="application/json"))
+    assert _verify(fake_jwt(time.time() + 3600)).status == auth.REFUSED
+
+
+def test_a_denial_is_remembered_briefly_so_a_granted_role_takes_effect(
+    sms: FixtureServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sms.add(ROLES, Route(body=WITHOUT_SETTINGS, content_type="application/json"))
+    token = fake_jwt(time.time() + 3600)
+    assert _verify(token).status == auth.FORBIDDEN
+    assert _verify(token).status == auth.FORBIDDEN
+    assert len(_role_calls(sms)) == 1
+    # The role is granted in SMS; once the denial lapses the next request is let in.
+    sms.add(ROLES, Route(body=WITH_SETTINGS, content_type="application/json"))
+    monkeypatch.setattr(get_settings(), "rba_sms_auth_refused_cache_s", 0)
+    auth.clear_cache()
+    assert _verify(token).allowed
+
+
+def test_a_granted_role_is_asked_once_per_login(sms: FixtureServer) -> None:
+    token = fake_jwt(time.time() + 3600)
+    for _ in range(5):
+        assert _verify(token).allowed
+    assert len(_role_calls(sms)) == 1
+
+
+def test_an_empty_required_header_lets_every_sms_user_in(
+    sms: FixtureServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "rba_sms_required_header", "")
+    sms.add(ROLES, Route(body=WITHOUT_SETTINGS, content_type="application/json"))
+    assert _verify(fake_jwt(time.time() + 3600)).allowed
+    assert _role_calls(sms) == []
+
+
+def test_the_role_names_are_read_from_result_headers() -> None:
+    assert auth.role_headers(WITH_SETTINGS.decode()) == (
+        True,
+        ["Dashboard", "Monitoring", "Settings", "Channel QC"],
+    )
+    assert auth.role_headers("not json") == (False, [])
+    assert auth.role_headers('{"Status":"Pass","Result":null}') == (True, [])
+
+
+@pytest.mark.parametrize(
+    ("env", "home"),
+    [
+        ("dev", "https://dev-sridce.samsungcloud.tv/portalOptions"),
+        ("stg", "https://stg-sridce.samsungcloud.tv/portalOptions"),
+        ("prd", "https://sridtvplus-sms.samsungcloud.tv/portalOptions"),
+    ],
+)
+def test_each_environment_names_its_sms_home_page(env: str, home: str) -> None:
+    settings = Settings(rba_env=env, rba_sms_base_url="", rba_sms_home_path="/portalOptions")
+    assert settings.home_url == home
+
+
+def test_verify_tells_nginx_the_user_is_denied_and_where_home_is(
+    api: TestClient, sms: FixtureServer
+) -> None:
+    sms.add(ROLES, Route(body=WITHOUT_SETTINGS, content_type="application/json"))
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    response = api.get("/api/auth/verify")
+    assert response.status_code == 403
+    assert response.headers[auth.DENIED_HEADER] == "role"
+    assert response.headers[auth.HOME_HEADER] == get_settings().home_url
+
+
+def test_verify_keeps_unverifiable_apart_from_denied(api: TestClient, sms: FixtureServer) -> None:
+    sms.add(ROLES, Route(body=b"down", status=503, content_type="text/plain"))
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    response = api.get("/api/auth/verify")
+    assert response.status_code == 403
+    assert auth.DENIED_HEADER not in response.headers
+
+
+def test_the_api_answers_a_denied_user_403_naming_the_sms_home(
+    api: TestClient, sms: FixtureServer
+) -> None:
+    sms.add(ROLES, Route(body=WITHOUT_SETTINGS, content_type="application/json"))
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    response = api.get("/api/settings")
+    assert response.status_code == 403
+    body = response.json()
+    assert body["access_denied"] is True
+    assert body["home_url"] == get_settings().home_url
+    assert body["detail"].startswith("Access Denied")
+
+
+def test_a_websocket_from_a_denied_user_is_refused(api: TestClient, sms: FixtureServer) -> None:
+    sms.add(ROLES, Route(body=WITHOUT_SETTINGS, content_type="application/json"))
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with api.websocket_connect(
+            "/ws/jobs/none", headers={"Origin": "https://dev-sridce.samsungcloud.tv"}
+        ):
+            pass
+    assert closed.value.code == 1008
+
+
+def test_me_names_the_signed_in_user_and_the_sms_home(api: TestClient) -> None:
+    api.cookies.set("cnamet", fake_jwt(time.time() + 3600))
+    body = api.get("/api/auth/me").json()
+    assert body["user"] == "test.knox"
+    assert body["home_url"] == get_settings().home_url
+    assert body["home_url"].endswith("/portalOptions")
+    assert body["logout_url"] == body["home_url"]
+
+
+def test_me_is_not_open_without_a_login(api: TestClient) -> None:
+    assert api.get("/api/auth/me").status_code == 401

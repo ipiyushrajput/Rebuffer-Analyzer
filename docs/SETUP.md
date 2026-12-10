@@ -337,6 +337,21 @@ the token.
   from the backend machine:
   `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<sms-host>/sms/v1/auth/isAuthenticated`
   (403 without a cookie means it is reachable).
+- **Only users with the SMS `Settings` menu may use StreamLens.** After a login passes, the
+  backend asks `GET /sms/v1/roles/getUserRoles` with the same token and headers, and lets the
+  user in only when `Result.headers[].headerName` lists `Settings` (`RBA_SMS_REQUIRED_HEADER`;
+  empty lets every SMS user in). A user without it sees **Access Denied** and is returned to the
+  SMS home page, `RBA_SMS_HOME_PATH` (`/portalOptions`) on the environment's SMS origin, after
+  five seconds; an API call gets 403 JSON with `access_denied` and `home_url`. The verify
+  endpoint answers nginx 403 with `X-StreamLens-Denied: role` and `X-SMS-Home`, which tells
+  "denied" apart from "SMS cannot answer" (403 without them, shown as 503). A denial is
+  remembered for `RBA_SMS_AUTH_REFUSED_CACHE_S` (a minute), so a role granted in SMS takes effect
+  within it; a granted role is trusted with the login, until the token expires. A role service
+  that cannot answer lets nobody in. Denials are logged as `SMS login refused: the SMS user holds
+  no 'Settings' role`.
+- **Home and Logout.** Every page has two round buttons at the top right: Home (the SMS home
+  page) and the profile, which shows the knox ID on hover and offers Logout, to the SMS home
+  page (`GET /api/auth/me` names both).
 - `/streamlens/healthz` is the only open path, for the load balancer.
 - No SMS secret is configured: the check uses the visitor's own cookie. The token is never
   logged or stored; the backend keeps only its SHA-256 while it is valid.

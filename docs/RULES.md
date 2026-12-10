@@ -12,7 +12,7 @@ Every rule states the defect, the responsible owner, a single definite root-caus
 |---|---|---|---|---|---|---|
 | `ADS-001` | ERROR | SSAI vendor | Ad segments are delivered more slowly than content segments | direct | n/a | n/a |
 | `ADS-002` | CRITICAL | SSAI vendor | Ad creative is encoded differently from the content rung | direct | n/a | Past TV Plus investigation |
-| `ADS-003` | CRITICAL | SSAI vendor | Ad boundary carries no discontinuity tag on every rung | direct | n/a | Past TV Plus investigation |
+| `ADS-003` | CRITICAL | SSAI vendor | Ad splice changes the segment source without a discontinuity tag | direct | n/a | Past TV Plus investigation |
 | `ADS-004` | CRITICAL | SSAI vendor | Discontinuity counts diverge across rungs during or after an ad break | direct | n/a | Past TV Plus investigation |
 | `ADS-005` | ERROR | SSAI vendor | Delivered ad break duration differs from the declared duration | direct | n/a | n/a |
 | `ADS-006` | ERROR | SSAI vendor | Ad segment duration exceeds the channel target duration | direct | n/a | n/a |
@@ -34,11 +34,11 @@ Every rule states the defect, the responsible owner, a single definite root-caus
 
 **Fix.** Transcode creatives to match the channel ladder before splicing.
 
-#### `ADS-003`: Ad boundary carries no discontinuity tag on every rung
+#### `ADS-003`: Ad splice changes the segment source without a discontinuity tag
 
-**Root cause.** The splice changes the encoding without EXT-X-DISCONTINUITY on each rung, so the player decodes new media with the previous configuration.
+**Root cause.** At an EXT-X-CUE-OUT or EXT-X-CUE-IN the segments switch to another host or directory, spliced media from another encode, and EXT-X-DISCONTINUITY is absent, so the player decodes the new media with the previous timestamps and configuration. Cue tags around segments of the same encode are markers only and need no discontinuity.
 
-**Fix.** Emit EXT-X-DISCONTINUITY at every ad in and ad out on every rung.
+**Fix.** Emit EXT-X-DISCONTINUITY before the first segment of every spliced creative and before the first content segment after it, on every rung.
 
 #### `ADS-004`: Discontinuity counts diverge across rungs during or after an ad break
 
@@ -48,7 +48,7 @@ Every rule states the defect, the responsible owner, a single definite root-caus
 
 #### `ADS-005`: Delivered ad break duration differs from the declared duration
 
-**Root cause.** The segments spliced into the break sum to a different duration than the cue declares, so the timeline shifts by the difference at every break.
+**Root cause.** The EXTINF of every segment from the EXT-X-CUE-OUT to the EXT-X-CUE-IN, followed across every poll of the break, sums to a different duration than the cue declares, so the timeline shifts by the difference at every break.
 
 **Fix.** Deliver ad content matching the declared break duration.
 
@@ -78,13 +78,13 @@ Every rule states the defect, the responsible owner, a single definite root-caus
 
 #### `ADS-010`: EXT-X-CUE-OUT has no matching EXT-X-CUE-IN
 
-**Root cause.** A break opened and did not close inside the window, so the player stays in ad state past the end of the break.
+**Root cause.** A break has run past its declared duration plus one target duration, counted across every poll since its EXT-X-CUE-OUT, without an EXT-X-CUE-IN, so the player stays in ad state past the end of the break.
 
 **Fix.** Emit EXT-X-CUE-IN at the end of every break.
 
 #### `ADS-900`: Ad breaks are signalled consistently
 
-**Root cause.** Every break opened and closed with matching cues, carried a discontinuity on every rung, and delivered its declared duration.
+**Root cause.** The break opened and closed with matching cues, followed across every poll, and delivered its declared duration.
 
 **Fix.** No action.
 
@@ -1405,6 +1405,8 @@ Every rule states the defect, the responsible owner, a single definite root-caus
 | `cross_variant_confirm_rounds` | `2` |
 | `cross_variant_duration_tolerance_s` | `0.1` |
 | `cross_variant_pdt_tolerance_s` | `1.0` |
+| `ad_break_duration_tolerance_s` | `1.0` |
+| `ad_cue_match_segments` | `3` |
 | `av_drift_min_s` | `0.5` |
 | `av_drift_fraction` | `0.02` |
 | `stale_playlist_factor` | `1.5` |
