@@ -26,7 +26,7 @@ import {
 } from '../components/ui'
 import { IconClose, IconDownload, IconSearch } from '../components/ui/icons'
 import { OWNER_LABEL } from '../lib/constants'
-import { bytes, localDateTime, utcTitle } from '../lib/format'
+import { bytes, localDateTime, utcTitle, verdictName } from '../lib/format'
 import { usePaged } from '../lib/paging'
 
 interface ReportRow {
@@ -78,14 +78,14 @@ export function groupRuns(reports: ReportRow[]): RunRow[] {
 }
 
 const VERDICTS = [
-  'REBUFFERING — STREAM DEFECT',
-  'REBUFFERING RISK — STREAM DEFECT',
+  'REBUFFERING: STREAM DEFECT',
+  'REBUFFERING RISK: STREAM DEFECT',
   'NO STREAM-SIDE DEFECT',
 ]
 
 function verdictChip(status: string | null): string {
   if (status === 'NO STREAM-SIDE DEFECT') return 'chip-clean'
-  if (status === 'REBUFFERING RISK — STREAM DEFECT') return 'chip-violet'
+  if (verdictName(status) === 'REBUFFERING RISK: STREAM DEFECT') return 'chip-violet'
   if (status) return 'chip-pink'
   return 'chip-neutral'
 }
@@ -137,7 +137,7 @@ export function ReportsTab() {
   const defects = reports.filter(
     (report) => report.verdict_status && report.verdict_status !== 'NO STREAM-SIDE DEFECT',
   )
-  const channels = new Set(reports.map((report) => report.channel_name ?? '—')).size
+  const channels = new Set(reports.map((report) => report.channel_name ?? 'n/a')).size
   const totalBytes = reports.reduce((sum, report) => sum + report.size_bytes, 0)
   const highestRisk = reports.length
     ? Math.max(...reports.map((report) => report.risk_score ?? 0))
@@ -155,7 +155,7 @@ export function ReportsTab() {
           subtitle={`${open.job_type} report · generated ${localDateTime(open.created_at)}`}
           onBack={() => setOpen(null)}
           backLabel="Back to library"
-          status={<span className={verdictChip(open.verdict_status)}>{open.verdict_status ?? 'No verdict'}</span>}
+          status={<span className={verdictChip(open.verdict_status)}>{verdictName(open.verdict_status) ?? 'No verdict'}</span>}
           actions={
             <>
               {open.format === 'html' && (
@@ -170,13 +170,13 @@ export function ReportsTab() {
           <MetricRow>
             <MetricTile
               label="Risk score"
-              value={open.risk_score ?? '—'}
+              value={open.risk_score ?? 'n/a'}
               suffix="/ 100"
               tone={(open.risk_score ?? 0) >= 70 ? 'pink' : 'blue'}
             />
             <MetricTile
               label="Responsible party"
-              value={open.owner ? (OWNER_LABEL[open.owner] ?? open.owner) : '—'}
+              value={open.owner ? (OWNER_LABEL[open.owner] ?? open.owner) : 'n/a'}
             />
             <MetricTile label="Format" value={openRun.formats.join(' · ').toUpperCase()} />
             <MetricTile label="Size" value={bytes(openRun.size_bytes)} />
@@ -203,7 +203,7 @@ export function ReportsTab() {
             ) : (
               <EmptyState
                 title={
-                  open.exists ? `${open.format.toUpperCase()} report — open or download it` : 'No content stored'
+                  open.exists ? `${open.format.toUpperCase()} report. Open or download it` : 'No content stored'
                 }
               />
             )}
@@ -236,7 +236,7 @@ export function ReportsTab() {
           />
           <MetricTile
             label="Highest risk"
-            value={highestRisk ?? '—'}
+            value={highestRisk ?? 'n/a'}
             suffix="/ 100"
             tone="pink"
           />
@@ -245,7 +245,7 @@ export function ReportsTab() {
             label="Newest"
             value={
               <span className="text-body">
-                {reports[0] ? localDateTime(reports[0].created_at) : '—'}
+                {reports[0] ? localDateTime(reports[0].created_at) : 'n/a'}
               </span>
             }
           />
@@ -365,17 +365,17 @@ export function ReportsTab() {
                             onClick={() => setOpen({ primary: report, ...run })}
                             className="text-left text-body font-semibold text-ink hover:text-brand-600 hover:underline"
                           >
-                            {report.channel_name ?? '—'}
+                            {report.channel_name ?? 'n/a'}
                           </button>
                         </td>
                         <td className="text-micro capitalize text-ink-muted">{report.job_type}</td>
                         <td>
                           <span className={verdictChip(report.verdict_status)}>
-                            {report.verdict_status ?? '—'}
+                            {verdictName(report.verdict_status) ?? 'n/a'}
                           </span>
                         </td>
                         <td className="text-micro text-ink-soft">
-                          {report.owner ? (OWNER_LABEL[report.owner] ?? report.owner) : '—'}
+                          {report.owner ? (OWNER_LABEL[report.owner] ?? report.owner) : 'n/a'}
                         </td>
                         <td
                           className={cx(
@@ -383,7 +383,7 @@ export function ReportsTab() {
                             (report.risk_score ?? 0) >= 70 ? 'text-pink-600' : 'text-ink',
                           )}
                         >
-                          {report.risk_score ?? '—'}
+                          {report.risk_score ?? 'n/a'}
                         </td>
                         <td className="text-micro uppercase text-ink-muted">
                           {run.formats.join(' · ')}

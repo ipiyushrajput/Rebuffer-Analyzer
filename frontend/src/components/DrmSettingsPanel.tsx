@@ -152,7 +152,7 @@ export function DrmSettingsPanel() {
           {/*
             An evidence bundle already carries the protected segments as the CDN served them.
             This adds the decrypted copy beside them, which is what a packager needs to
-            reproduce a bitstream defect — and is the content in the clear, in a file that
+            reproduce a bitstream defect, and is the content in the clear, in a file that
             gets forwarded. Off unless a deployment decides otherwise.
           */}
           <label className="flex items-center gap-2 text-small text-ink-soft">
@@ -230,7 +230,7 @@ export function DrmSettingsPanel() {
             <input
               id="drm-client-cert"
               className="input-mono"
-              placeholder={drm?.client_cert_set ? 'set — type to replace' : '/etc/rba/public_cert.pem'}
+              placeholder={drm?.client_cert_set ? 'Set. Type to replace' : '/etc/rba/public_cert.pem'}
               value={draft.cpix_client_cert}
               onChange={(e) => setDraft({ ...draft, cpix_client_cert: e.target.value })}
               spellCheck={false}
@@ -246,7 +246,7 @@ export function DrmSettingsPanel() {
             <input
               id="drm-client-key"
               className="input-mono"
-              placeholder={drm?.client_key_set ? 'set — type to replace' : '/etc/rba/private_key.pem'}
+              placeholder={drm?.client_key_set ? 'Set. Type to replace' : '/etc/rba/private_key.pem'}
               value={draft.cpix_client_key}
               onChange={(e) => setDraft({ ...draft, cpix_client_key: e.target.value })}
               spellCheck={false}
@@ -262,7 +262,7 @@ export function DrmSettingsPanel() {
             <input
               id="drm-server-cert"
               className="input-mono"
-              placeholder={drm?.server_cert_set ? 'set — type to replace' : '/etc/rba/keyos_cert.pem'}
+              placeholder={drm?.server_cert_set ? 'Set. Type to replace' : '/etc/rba/keyos_cert.pem'}
               value={draft.cpix_server_cert}
               onChange={(e) => setDraft({ ...draft, cpix_server_cert: e.target.value })}
               spellCheck={false}
@@ -300,7 +300,7 @@ export function DrmSettingsPanel() {
                 Stored
               </span>
             )}
-            <span className="text-small text-ink-muted">
+            <span className="text-hint text-ink-muted">
               A running job keeps the settings it started with.
             </span>
           </div>

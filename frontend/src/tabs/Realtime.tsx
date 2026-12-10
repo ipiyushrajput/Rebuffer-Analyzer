@@ -409,7 +409,7 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
             />
             <MetricTile
               label="Risk score"
-              value={store.verdict?.risk_score ?? '—'}
+              value={store.verdict?.risk_score ?? 'n/a'}
               suffix="/ 100"
               note={store.verdict?.owner_label}
               tone={(store.verdict?.risk_score ?? 0) >= 70 ? 'pink' : 'blue'}
@@ -432,7 +432,7 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
             />
             <MetricTile
               label="Player buffer"
-              value={latestBuffer == null ? '—' : latestBuffer.toFixed(1)}
+              value={latestBuffer == null ? 'n/a' : latestBuffer.toFixed(1)}
               suffix="s"
               note={PLAYER_METRICS_NOTE}
             />
@@ -446,7 +446,7 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
             />
             <MetricTile
               label="Live window"
-              value={windowSeconds == null ? '—' : windowSeconds.toFixed(0)}
+              value={windowSeconds == null ? 'n/a' : windowSeconds.toFixed(0)}
               suffix="s"
               note={store.verdict?.worst_variant}
             />
@@ -578,7 +578,7 @@ export function RealtimeTab({ thresholds, onArchived, prefill = null }: Props) {
                         {ladderSync.length > 1 ? `${layer.layer} · ` : ''}
                         {name === 'msn' ? 'MSN' : 'DSN'} out of sync
                       </span>{' '}
-                      — spread {layer[name].spread} ({name === 'msn' ? '≥' : '>'} tolerance{' '}
+                      : spread {layer[name].spread} ({name === 'msn' ? '≥' : '>'} tolerance{' '}
                       {layer[name].tolerance}) for {layer[name].rounds} rounds:{' '}
                       <span className="font-mono text-micro">{describe(layer[name])}</span>
                     </p>

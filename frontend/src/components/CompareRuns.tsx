@@ -5,7 +5,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
-import { localDateTime } from '../lib/format'
+import { localDateTime, verdictName } from '../lib/format'
 import type { Severity } from '../lib/constants'
 import { PageBody, PageHeader } from './layout/PageHeader'
 import { Card, CardHeader, EmptyState, InlineAlert, SeverityChip } from './ui'
@@ -37,11 +37,11 @@ interface Issue {
 function RunCard({ label, run }: { label: string; run: Run }) {
   return (
     <Card>
-      <CardHeader title={`${label} — ${run.channel_name ?? run.job_id}`} subtitle={`${run.job_type} · ${localDateTime(run.created_at)}`} />
+      <CardHeader title={`${label}: ${run.channel_name ?? run.job_id}`} subtitle={`${run.job_type} · ${localDateTime(run.created_at)}`} />
       <dl className="grid gap-2 px-5 pb-4 text-small">
-        <div><dt className="label">Verdict</dt><dd>{run.verdict_status ?? '—'} · risk {run.risk_score ?? '—'}</dd></div>
-        <div><dt className="label">User-Agent profile</dt><dd className="font-mono text-micro">{run.ua_profile ?? '—'}</dd></div>
-        <div><dt className="label">Playback URL</dt><dd className="break-all font-mono text-micro text-ink-soft">{run.playback_url ?? '—'}</dd></div>
+        <div><dt className="label">Verdict</dt><dd>{verdictName(run.verdict_status) ?? 'n/a'} · risk {run.risk_score ?? 'n/a'}</dd></div>
+        <div><dt className="label">User-Agent profile</dt><dd className="font-mono text-micro">{run.ua_profile ?? 'n/a'}</dd></div>
+        <div><dt className="label">Playback URL</dt><dd className="break-all font-mono text-micro text-ink-soft">{run.playback_url ?? 'n/a'}</dd></div>
       </dl>
     </Card>
   )

@@ -183,7 +183,7 @@ describe('formatting', () => {
     expect(kbps(1_500_000)).toBe('1.50 Mbit/s')
     expect(kbps(600_000)).toBe('600 kbit/s')
     expect(ratio(0.2567)).toBe('0.257')
-    expect(ratio(null)).toBe('—')
+    expect(ratio(null)).toBe('n/a')
   })
 })
 

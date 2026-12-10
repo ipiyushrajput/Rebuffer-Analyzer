@@ -19,6 +19,7 @@ export default {
       fontSize: {
         // The scale the brief specifies, so every screen reads at the same rhythm.
         label: ['11px', { lineHeight: '16px', letterSpacing: '0.06em', fontWeight: '600' }],
+        hint: ['11px', { lineHeight: '15px' }],
         micro: ['12px', { lineHeight: '16px' }],
         small: ['13px', { lineHeight: '20px' }],
         body: ['14px', { lineHeight: '22px' }],

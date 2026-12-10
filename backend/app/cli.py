@@ -271,7 +271,7 @@ def _cmd_rules(args: argparse.Namespace) -> int:
     )
     print()
     print(
-        "**Rebuffer impact** — `direct`: the defect stops or starves playback on its own; "
+        "**Rebuffer impact**: `direct`: the defect stops or starves playback on its own; "
         "`indirect`: it consumes headroom a player needs; `none`: it is a conformance or "
         "information finding."
     )
@@ -289,14 +289,14 @@ def _cmd_rules(args: argparse.Namespace) -> int:
         print("| ID | Severity | Owner | Title | Impact | Thresholds | Reference |")
         print("|---|---|---|---|---|---|---|")
         for rule in groups[layer]:
-            names = ", ".join(f"`{n}`" for n in rule.thresholds) or "—"
+            names = ", ".join(f"`{n}`" for n in rule.thresholds) or "n/a"
             print(
                 f"| `{rule.id}` | {rule.severity.value} | {rule.owner.label} | {rule.title} | "
-                f"{rule.rebuffer_impact.value} | {names} | {rule.reference or '—'} |"
+                f"{rule.rebuffer_impact.value} | {names} | {rule.reference or 'n/a'} |"
             )
         print()
         for rule in groups[layer]:
-            print(f"#### `{rule.id}` — {rule.title}")
+            print(f"#### `{rule.id}`: {rule.title}")
             print()
             print(f"**Root cause.** {rule.root_cause}")
             print()
@@ -453,7 +453,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rba",
-        description="StreamLens for Samsung TV Plus — headless analysis and rule catalogue.",
+        description="StreamLens for Samsung TV Plus: headless analysis and rule catalogue.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

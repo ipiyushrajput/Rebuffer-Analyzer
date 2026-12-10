@@ -32,7 +32,7 @@ import {
 } from '../components/ui/icons'
 import { usePaged } from '../lib/paging'
 import { AGING_PRESETS, LIVE_POLL_MS, isTerminal } from '../lib/constants'
-import { ratio } from '../lib/format'
+import { ratio, verdictName } from '../lib/format'
 
 interface ValidationRow {
   row_index: number
@@ -362,7 +362,7 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                           </span>
                         </td>
                         <td className="text-right font-mono text-small text-ink-soft">
-                          {total > 0 ? `${done} / ${total}` : '—'}
+                          {total > 0 ? `${done} / ${total}` : 'n/a'}
                         </td>
                         <td className="font-mono text-micro text-ink-muted">
                           {(batch.started_at ?? batch.created_at).replace('T', ' ').slice(0, 19)}
@@ -541,16 +541,16 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                   {validation.rows.map((row) => (
                     <tr key={row.row_index} className={row.valid ? '' : 'bg-pink-50'}>
                       <td className="font-mono text-micro text-ink-faint">{row.row_index}</td>
-                      <td className="text-body text-ink">{row.channel_name || '—'}</td>
+                      <td className="text-body text-ink">{row.channel_name || 'n/a'}</td>
                       <td>
                         <span className="block max-w-[380px] truncate font-mono text-micro text-ink-soft">
-                          {row.playback_url || '—'}
+                          {row.playback_url || 'n/a'}
                         </span>
                       </td>
                       <td className="text-micro text-ink-muted">
                         {[row.origin_url && 'origin', row.cdn_url && 'cdn', row.ssai_url && 'ssai']
                           .filter(Boolean)
-                          .join(', ') || '—'}
+                          .join(', ') || 'n/a'}
                       </td>
                       <td
                         className={cx(
@@ -558,7 +558,7 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                           row.errors.length > 0 ? 'text-pink-600' : 'text-ink-faint',
                         )}
                       >
-                        {row.errors.join('; ') || '—'}
+                        {row.errors.join('; ') || 'n/a'}
                       </td>
                     </tr>
                   ))}
@@ -575,8 +575,8 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                   value={mode}
                   onChange={(e) => setMode(e.target.value as 'snapshot' | 'aging')}
                 >
-                  <option value="snapshot">Snapshot — three minutes per channel</option>
-                  <option value="aging">Aging — a chosen duration per channel</option>
+                  <option value="snapshot">Snapshot: three minutes per channel</option>
+                  <option value="aging">Aging: a chosen duration per channel</option>
                 </select>
               </Field>
               {mode === 'aging' && (
@@ -643,7 +643,7 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                 value={
                   items.length > 0
                     ? Math.max(...items.map((item) => item.risk_score ?? 0))
-                    : '—'
+                    : 'n/a'
                 }
                 suffix="/ 100"
                 tone="pink"
@@ -730,12 +730,12 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                             <td className="font-mono text-micro text-ink-faint">{item.row_index}</td>
                             <td className="text-body font-semibold text-ink">{item.channel_name}</td>
                             <td className="text-micro text-ink-muted">{item.status}</td>
-                            <td className="text-micro text-ink-soft">{item.verdict_status ?? '—'}</td>
+                            <td className="text-micro text-ink-soft">{verdictName(item.verdict_status) ?? 'n/a'}</td>
                             <td>
                               {item.owner_label ? (
                                 <span className="chip-blue">{item.owner_label}</span>
                               ) : (
-                                <span className="text-micro text-ink-faint">—</span>
+                                <span className="text-micro text-ink-faint">n/a</span>
                               )}
                             </td>
                             <td
@@ -744,16 +744,16 @@ export function BulkTab({ prefill }: { prefill?: BulkPrefill | null }) {
                                 riskTone(item.risk_score),
                               )}
                             >
-                              {item.risk_score ?? '—'}
+                              {item.risk_score ?? 'n/a'}
                             </td>
                             <td className="font-mono text-micro tabular-nums text-ink-soft">
                               {ratio(item.worst_ratio)}
                             </td>
                             <td className="font-mono text-micro tabular-nums text-ink-soft">
-                              {item.incident_count ?? '—'}
+                              {item.incident_count ?? 'n/a'}
                             </td>
                             <td className="max-w-[420px] text-micro text-ink-muted">
-                              {item.headline ?? item.error ?? '—'}
+                              {item.headline ?? item.error ?? 'n/a'}
                             </td>
                           </tr>
                         ))}

@@ -90,6 +90,10 @@ export interface CascadaChartProps {
   formatValue: (value: number) => string
   /** 'day' for the historical source's one value per UTC day. */
   granularity?: Granularity
+  /** What a daily series is called in the tooltip and legend; rebuffering by default. */
+  seriesName?: string
+  /** How the y axis writes its labels, e.g. 54K and 11.5M for viewing time. */
+  formatAxis?: (value: number) => string
 }
 
 const MINUTE_MS = 60 * 1000
@@ -117,6 +121,7 @@ export function tooltipLines({
   threshold,
   formatValue,
   granularity = 'minute',
+  seriesName = 'Rebuffering ratio',
 }: {
   at: number
   origin: Map<number, number | null>
@@ -125,6 +130,7 @@ export function tooltipLines({
   threshold: number | null
   formatValue: (value: number) => string
   granularity?: Granularity
+  seriesName?: string
 }): string[] {
   const step = granularity === 'day' ? DAY_MS : MINUTE_MS
   const minute = Math.round(at / step) * step
@@ -135,11 +141,12 @@ export function tooltipLines({
   const current = origin.get(minute)
   const lines =
     granularity === 'day'
-      ? [`${utcDay(minute)} UTC`, `Rebuffering ratio: ${written(current)}`]
+      ? [`${utcDay(minute)} UTC`, `${seriesName}: ${written(current)}`]
       : [`${utcMinute(minute)} UTC`, `${THIS_WEEK}: ${written(current)}`]
   if (withComparison) {
     const before = minute - WEEK_MS
-    lines.push(`${PREVIOUS_WEEK} (${utcMinute(before)}): ${written(comparison.get(before))}`)
+    const label = granularity === 'day' ? utcDay(before) : utcMinute(before)
+    lines.push(`${PREVIOUS_WEEK} (${label}): ${written(comparison.get(before))}`)
   }
   // A minute at or below the threshold is not a breach; saying so on every hover is noise.
   if (threshold !== null && current !== null && current !== undefined && current > threshold) {
@@ -160,9 +167,12 @@ export function cascadaChartOption({
   yName,
   formatValue,
   granularity = 'minute',
+  seriesName = 'Rebuffering ratio',
+  formatAxis,
 }: CascadaChartProps): ChartOption {
   const daily = granularity === 'day'
-  const withComparison = !daily && showComparison && comparison.length > 0
+  // A daily series carries a comparison week only when its call returned one (viewing time).
+  const withComparison = showComparison && comparison.length > 0
   const extent = drawnExtent(origin, comparison, withComparison)
   // Both axes take the same range, which is what keeps them a week apart at every zoom. A
   // daily chart is padded half a day either side so the first and last markers are whole.
@@ -205,8 +215,9 @@ export function cascadaChartOption({
       name: PREVIOUS_WEEK,
       type: 'line',
       xAxisIndex: 1,
-      showSymbol: false,
-      sampling: 'lttb',
+      showSymbol: daily,
+      symbolSize: daily ? 6 : undefined,
+      sampling: daily ? undefined : 'lttb',
       lineStyle: { width: 1, color: COMPARISON_COLOR },
       itemStyle: { color: COMPARISON_COLOR },
       data: shifted(comparison),
@@ -216,7 +227,7 @@ export function cascadaChartOption({
 
   const gaps = daily ? noDataBands(origin) : []
   series.push({
-    name: daily ? 'Rebuffering ratio' : THIS_WEEK,
+    name: daily ? seriesName : THIS_WEEK,
     type: 'line',
     xAxisIndex: 0,
     showSymbol: daily,
@@ -284,7 +295,7 @@ export function cascadaChartOption({
       nameTextStyle: { color: COMPARISON_COLOR, fontSize: 10 },
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: COMPARISON_COLOR },
+      axisLabel: { color: COMPARISON_COLOR, ...(formatAxis ? { formatter: formatAxis } : {}) },
       splitLine: { lineStyle: { color: '#EEF0F6' } },
     },
     // The two x axes cover the same values, so one pointer position is one minute on both.
@@ -311,6 +322,7 @@ export function cascadaChartOption({
           threshold,
           formatValue,
           granularity,
+          seriesName,
         }).join('<br/>')
       },
     },
@@ -342,6 +354,8 @@ export function CascadaChart(props: CascadaChartProps) {
     yName,
     formatValue,
     granularity,
+    seriesName,
+    formatAxis,
   } = props
   const option = useMemo(
     () =>
@@ -354,6 +368,8 @@ export function CascadaChart(props: CascadaChartProps) {
         yName,
         formatValue,
         granularity,
+        seriesName,
+        formatAxis,
       }),
     [
       origin,
@@ -364,6 +380,8 @@ export function CascadaChart(props: CascadaChartProps) {
       yName,
       formatValue,
       granularity,
+      seriesName,
+      formatAxis,
     ],
   )
 

@@ -140,12 +140,16 @@ class HistoricalChannel:
         }
 
 
-def payload(window: DayWindow, channels: list[HistoricalChannel]) -> dict[str, Any]:
+def payload(
+    window: DayWindow, channels: list[HistoricalChannel], metric: str = METRIC
+) -> dict[str, Any]:
+    """The POST body. Only `target_metrics` differs between rebuffering and viewing time."""
     start, end = window.epochs()
     return {
         "from": start,
         "to": end,
         **REQUEST_CONSTANTS,
+        "target_metrics": [metric],
         "channel_name_list": [channel.entry() for channel in channels],
     }
 
@@ -234,7 +238,7 @@ class DaySeries:
         return sum(1 for value in self.days.values() if value is not None)
 
 
-def parse(body: Any, window: DayWindow) -> dict[str, DaySeries]:
+def parse(body: Any, window: DayWindow, metric: str = METRIC) -> dict[str, DaySeries]:
     """Every channel's days from one response, keyed by `channel_id`."""
     if not isinstance(body, dict):
         raise HistoricalParseError(
@@ -253,7 +257,7 @@ def parse(body: Any, window: DayWindow) -> dict[str, DaySeries]:
             f"The historical response carries no `columns`/`data` table. Keys present: {keys}."
         )
     index = {str(name): position for position, name in enumerate(columns)}
-    needed = ("target_time", "channel_id", METRIC)
+    needed = ("target_time", "channel_id", metric)
     missing = [name for name in needed if name not in index]
     if missing:
         raise HistoricalParseError(
@@ -281,7 +285,7 @@ def parse(body: Any, window: DayWindow) -> dict[str, DaySeries]:
         # A null provider or name on an empty day says nothing about the channel.
         series.provider_name = series.provider_name or str(cell(row, "provider_name") or "")
         series.channel_name = series.channel_name or str(cell(row, "channel_name") or "")
-        value = _value(cell(row, METRIC))
+        value = _value(cell(row, metric))
         category = str(cell(row, "date_category") or ORIGIN).strip()
 
         if category != ORIGIN:
@@ -415,7 +419,7 @@ def _url() -> str:
     return f"{get_settings().cascada_base_url.rstrip('/')}{API_PATH}"
 
 
-def _parse_body(text: str, window: DayWindow) -> dict[str, DaySeries]:
+def _parse_body(text: str, window: DayWindow, metric: str = METRIC) -> dict[str, DaySeries]:
     try:
         # CASCADA writes a few channel names with raw newlines in them.
         body = json.loads(text, strict=False)
@@ -424,7 +428,7 @@ def _parse_body(text: str, window: DayWindow) -> dict[str, DaySeries]:
             f"CASCADA returned {len(text)} byte(s) for the historical call that do not parse "
             f"as JSON: {exc}."
         ) from exc
-    return parse(body, window)
+    return parse(body, window, metric)
 
 
 async def post_days(
@@ -432,10 +436,11 @@ async def post_days(
     window: DayWindow,
     auth: CascadaAuth,
     fetcher: Fetcher,
+    metric: str = METRIC,
 ) -> dict[str, DaySeries]:
     """One POST for these channels, with the realtime call's retry and backoff."""
     headers = post_headers(auth)
-    body = json.dumps(payload(window, channels)).encode("utf-8")
+    body = json.dumps(payload(window, channels, metric)).encode("utf-8")
     last_error = ""
     for attempt in range(1, client.RETRY_ATTEMPTS + 1):
         result = await fetcher.fetch(_url(), method="POST", headers=headers, content=body)
@@ -446,7 +451,7 @@ async def post_days(
                 f"the session's `{CSRF_COOKIE}`. Paste a fresh session in the Settings tab."
             )
         if result.ok:
-            return _parse_body(result.text, window)
+            return _parse_body(result.text, window, metric)
         last_error = (
             f"the call failed on the wire ({result.error})"
             if result.error is not None
@@ -466,6 +471,7 @@ async def fetch_days(
     window: DayWindow,
     auth: CascadaAuth,
     fetcher: Fetcher,
+    metric: str = METRIC,
 ) -> tuple[dict[str, DaySeries], dict[str, str]]:
     """Days for every channel given, and the reason for each one that has none.
 
@@ -477,7 +483,7 @@ async def fetch_days(
     failures: dict[str, str] = {}
     batch_error = ""
     try:
-        results.update(await post_days(channels, window, auth, fetcher))
+        results.update(await post_days(channels, window, auth, fetcher, metric))
     except CascadaAuthError:
         raise
     except CascadaError as exc:
@@ -501,7 +507,7 @@ async def fetch_days(
         )
     for channel in missing:
         try:
-            single = await post_days([channel], window, auth, fetcher)
+            single = await post_days([channel], window, auth, fetcher, metric)
         except CascadaAuthError:
             raise
         except CascadaError as exc:

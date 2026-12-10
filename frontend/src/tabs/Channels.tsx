@@ -33,7 +33,7 @@ import {
 } from '../components/ui'
 import { IconClose, IconSearch, IconTrash } from '../components/ui/icons'
 import { REBUFFER_RATIO_THRESHOLD_DEFAULT, type Severity } from '../lib/constants'
-import { duration, localDateTime, utcTitle } from '../lib/format'
+import { duration, localDateTime, utcTitle, verdictName } from '../lib/format'
 import type { FindingData, VerdictData } from '../ws/messages'
 
 const STATUS_CHIP: Record<string, string> = {
@@ -44,7 +44,7 @@ const STATUS_CHIP: Record<string, string> = {
 
 function verdictChip(status: string | null | undefined): string {
   if (status === 'NO STREAM-SIDE DEFECT') return 'chip-clean'
-  if (status === 'REBUFFERING RISK — STREAM DEFECT') return 'chip-violet'
+  if (verdictName(status) === 'REBUFFERING RISK: STREAM DEFECT') return 'chip-violet'
   if (status) return 'chip-pink'
   return 'chip-neutral'
 }
@@ -160,7 +160,7 @@ export function ChannelsTab({ thresholds, openId, onOpenChange }: Props) {
             value={
               channels.length
                 ? Math.max(...channels.map((c) => Number(c.verdict?.risk_score ?? 0)))
-                : '—'
+                : 'n/a'
             }
             suffix="/ 100"
             tone="pink"
@@ -170,7 +170,7 @@ export function ChannelsTab({ thresholds, openId, onOpenChange }: Props) {
             label="Newest"
             value={
               <span className="text-body">
-                {channels[0] ? localDateTime(channels[0].created_at) : '—'}
+                {channels[0] ? localDateTime(channels[0].created_at) : 'n/a'}
               </span>
             }
           />
@@ -330,18 +330,18 @@ function ChannelRow({
         </p>
       </td>
       <td>
-        <span className={verdictChip(verdict?.status)}>{verdict?.status ?? 'no verdict'}</span>
+        <span className={verdictChip(verdict?.status)}>{verdictName(verdict?.status) ?? 'no verdict'}</span>
       </td>
-      <td className="text-micro text-ink-soft">{verdict?.owner_label ?? '—'}</td>
+      <td className="text-micro text-ink-soft">{verdict?.owner_label ?? 'n/a'}</td>
       <td
         className={cx(
           'font-mono text-body font-semibold tabular-nums',
           Number(verdict?.risk_score ?? 0) >= 70 ? 'text-pink-600' : 'text-ink',
         )}
       >
-        {verdict?.risk_score ?? '—'}
+        {verdict?.risk_score ?? 'n/a'}
       </td>
-      <td className="font-mono text-micro tabular-nums text-ink-soft">{total || '—'}</td>
+      <td className="font-mono text-micro tabular-nums text-ink-soft">{total || 'n/a'}</td>
       <td className="font-mono text-micro text-ink-soft" title={utcTitle(channel.created_at)}>
         {localDateTime(channel.created_at)}
       </td>
@@ -523,8 +523,8 @@ function ChannelDetail({
           <InlineAlert tone="info">
             Replaying {replay.data.playlists} stored playlist response(s)
             {replay.data.recorded ? ' and the recording' : ' (no recording, so playlist checks only)'}{' '}
-            at 1× with the current settings — {duration(replay.data.duration_s)}. It is filed under
-            Analysed channels as “{data.channel_name.replace(/ — replay$/, '')} — replay” when it ends.
+            at 1× with the current settings ({duration(replay.data.duration_s)}). It is filed under
+            Analysed channels as “{data.channel_name.replace(/(: |: )replay$/, '')} (replay)” when it ends.
           </InlineAlert>
         )}
         <SessionVerdict
@@ -597,7 +597,7 @@ function ChannelDetail({
                     <tr key={index}>
                       <td className="text-micro text-ink-soft">{String(incident.kind)}</td>
                       <td className="font-mono text-micro text-ink-soft">
-                        {String(incident.variant ?? '—')}
+                        {String(incident.variant ?? 'n/a')}
                       </td>
                       <td
                         className="font-mono text-micro text-ink-soft"
@@ -611,7 +611,7 @@ function ChannelDetail({
                       <td className="max-w-[420px] break-words text-micro text-ink-muted">
                         {typeof incident.detail === 'object'
                           ? JSON.stringify(incident.detail)
-                          : String(incident.detail ?? '—')}
+                          : String(incident.detail ?? 'n/a')}
                       </td>
                       <td>
                         <button
@@ -664,7 +664,7 @@ function ChannelDetail({
                           {series.series?.length ?? 0}
                         </td>
                         <td className="font-mono text-micro tabular-nums text-ink-soft">
-                          {levels.length > 0 ? `${Math.min(...levels).toFixed(1)} s` : '—'}
+                          {levels.length > 0 ? `${Math.min(...levels).toFixed(1)} s` : 'n/a'}
                         </td>
                       </tr>
                     )

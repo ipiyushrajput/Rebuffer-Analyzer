@@ -451,6 +451,23 @@ frontend/src/
   Rule identifiers are scrubbed from both, the rules in `report_excluded_rules` (batch
   settings, default MED-004 / MED-014 / MED-016) are left out, and nothing about spikes,
   aging or correlation enters them. The correlation stays on the item and in its own sheet.
+- **Viewership is CASCADA's third metric and never decides a verdict.** Realtime is the same
+  GET with `target_metrics[]=view_time_in_sec`, answered under `viewing_time` (`series.VIEWERSHIP`,
+  unit as CASCADA states it); historical is the daily POST with `target_metrics: ["viewing_time"]`
+  over fourteen complete days, split into this week and last week (`app/cascada/viewership.py`,
+  hours per day). Windows live in `cascada_viewership_samples`. `viewership.change()` reads
+  within ±`viewership_constant_band_pct` (10) as "Constant", else "Dropped|Increased <compact>
+  (<pct>%)"; `compact()` rounds down to K/M/B and the page's `lib/viewership.ts` uses the same
+  rule. A batch measures viewership and "High RR last week?" for the channels above threshold
+  after selection (`app/batch/viewership.py`, `batch_items.viewership`): realtime from the
+  comparison week the scan already holds, historical by one more POST for the previous seven
+  days. The four columns sit right after Avg Rebuffering Ratio. A failure is recorded on the
+  item and never fails the batch.
+- **No dashes as punctuation on screen or in a report.** An empty value reads `n/a` (or stays
+  blank in a spreadsheet cell), a title separates with `:` or `|`, and verdict names are
+  `REBUFFERING: STREAM DEFECT` / `REBUFFERING RISK: STREAM DEFECT`; `verdictName()` and
+  `_verdict_tone` still read the older dashed spelling. Help text under a form field uses
+  `.field-hint` (11px), smaller than the value it explains, and stays to one short line.
 - **A batch calls the engines, it does not reimplement them.** `app/batch/` composes what
   already exists: `app.cascada.service` for the country listing, the scan and the averaging,
   `app.analysis` through `job_manager.submit()` for every analysis and aging run. A second

@@ -9,7 +9,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ channel_name }} — StreamLens report</title>
+<title>{{ channel_name }} | StreamLens report</title>
 <style>
   :root {
     --ink: #0B1020; --soft: #31384D; --muted: #667085; --faint: #98A0B4;
@@ -129,7 +129,7 @@
   {% for line in m.lines %}
   <div class="ln{{ ' hl' if line.reason }}"{% if line.reason %} title="{{ line.reason }}"{% endif %}><span class="n">{{ line.n }}</span><span class="t">{{ line.text }}</span></div>
   {% endfor %}
-  {% if m.hidden_after %}<div class="gap">… {{ m.hidden_after }} line(s) below — the full playlist is poll #{{ m.seq }} in the network log</div>{% endif %}
+  {% if m.hidden_after %}<div class="gap">… {{ m.hidden_after }} line(s) below: the full playlist is poll #{{ m.seq }} in the network log</div>{% endif %}
 </div>
 {%- endmacro %}
 <div class="page">
@@ -229,7 +229,7 @@
 
 {# 3. Escalation blocks #}
 {% if escalations %}
-<h2>Escalation — ready to send</h2>
+<h2>Escalation: ready to send</h2>
 {% for block in escalations %}
 <div class="card">
   <button class="copy" type="button" data-copy="esc-{{ loop.index }}">Copy</button>
@@ -249,7 +249,7 @@
 <h2>Findings</h2>
 {% if findings_by_owner %}
 {% for owner_label, items in findings_by_owner.items() %}
-<h3>{{ owner_label }} — {{ items|length }} finding(s)</h3>
+<h3>{{ owner_label }}: {{ items|length }} finding(s)</h3>
 <div class="card">
 <table class="fixed">
   <colgroup><col style="width:80px"><col style="width:96px"><col style="width:110px"><col><col style="width:64px"><col style="width:96px"></colgroup>
@@ -272,7 +272,7 @@
         {% for member in finding.members %}
         <details{% if loop.first %} open{% endif %}>
           <summary class="small" style="cursor:pointer;margin-top:6px">
-            <strong>{{ member.variant or 'ladder' }}</strong> — {{ member.count }} occurrence(s), evidence and manifest at the time
+            <strong>{{ member.variant or 'ladder' }}</strong>: {{ member.count }} occurrence(s), evidence and manifest at the time
           </summary>
           <div class="member">
             <div class="small">{{ member.detail }}</div>
@@ -295,7 +295,7 @@
 {% endif %}
 
 {% if acknowledged_groups %}
-<h3>Acknowledged on this channel — {{ acknowledged_groups|length }} issue(s)</h3>
+<h3>Acknowledged on this channel: {{ acknowledged_groups|length }} issue(s)</h3>
 <div class="card">
 <p class="small muted">Known, accepted behaviours of this channel. Each was measured and is listed
   here; none is in the escalation text above. The verdict is computed from every finding.</p>
@@ -384,14 +384,14 @@
     <tr>
       <td><code>{{ row.variant }}</code></td>
       {# Muxed or demuxed: a rung whose segments hold no audio by design must not read as one missing it. #}
-      <td class="small">{% if row.layout %}{{ row.layout.layout }}{% if row.layout.audio_variants %}<br><span class="muted mono">{{ row.layout.audio_variants|join(', ') }}</span>{% endif %}{% else %}—{% endif %}</td>
+      <td class="small">{% if row.layout %}{{ row.layout.layout }}{% if row.layout.audio_variants %}<br><span class="muted mono">{{ row.layout.audio_variants|join(', ') }}</span>{% endif %}{% else %}n/a{% endif %}</td>
       <td class="mono">{{ (row.declared.bandwidth or 0) // 1000 }} kbit/s</td>
-      <td class="mono">{{ row.declared.resolution or '—' }}<br><span class="muted">{{ row.measured.resolution or '—' }}</span></td>
-      <td class="mono">{{ row.declared.frame_rate or '—' }}<br><span class="muted">{{ '%.3f'|format(row.measured.frame_rate) if row.measured.frame_rate else '—' }}</span></td>
-      <td class="mono small">{{ row.measured.profile or '—' }} {{ row.measured.level or '' }}</td>
-      <td class="mono" {% if ref_frames_differ %}style="background:var(--pink-soft);color:var(--pink-strong)"{% endif %}>{{ row.measured.max_num_ref_frames if row.measured.max_num_ref_frames is not none else '—' }}</td>
-      <td class="small">{{ row.measured.scan_type or '—' }}</td>
-      <td class="mono">{{ '%.0f'|format(row.measured.peak_kbps) ~ ' kbit/s' if row.measured.peak_kbps else '—' }}</td>
+      <td class="mono">{{ row.declared.resolution or 'n/a' }}<br><span class="muted">{{ row.measured.resolution or 'n/a' }}</span></td>
+      <td class="mono">{{ row.declared.frame_rate or 'n/a' }}<br><span class="muted">{{ '%.3f'|format(row.measured.frame_rate) if row.measured.frame_rate else 'n/a' }}</span></td>
+      <td class="mono small">{{ row.measured.profile or 'n/a' }} {{ row.measured.level or '' }}</td>
+      <td class="mono" {% if ref_frames_differ %}style="background:var(--pink-soft);color:var(--pink-strong)"{% endif %}>{{ row.measured.max_num_ref_frames if row.measured.max_num_ref_frames is not none else 'n/a' }}</td>
+      <td class="small">{{ row.measured.scan_type or 'n/a' }}</td>
+      <td class="mono">{{ '%.0f'|format(row.measured.peak_kbps) ~ ' kbit/s' if row.measured.peak_kbps else 'n/a' }}</td>
     </tr>
   {% endfor %}
   </tbody>
@@ -469,9 +469,9 @@
     <tr>
       <td class="small">{{ rendition.variant }}</td>
       <td class="small">{{ rendition.system_label }}</td>
-      <td class="mono">{{ rendition.kid or '—' }}</td>
-      <td class="mono">{{ rendition.scheme or '—' }}</td>
-      <td class="small">{{ 'yes' if rendition.analysable else 'no — ' ~ rendition.reason }}</td>
+      <td class="mono">{{ rendition.kid or 'n/a' }}</td>
+      <td class="mono">{{ rendition.scheme or 'n/a' }}</td>
+      <td class="small">{{ 'yes' if rendition.analysable else 'no: ' ~ rendition.reason }}</td>
       <td class="mono">{{ rendition.segments_decrypted }}</td>
     </tr>
   {% endfor %}
@@ -566,14 +566,14 @@
 <div class="card">
 <table>
   <tbody>
-    <tr><td><strong>MSN</strong></td><td>Media sequence number — the position of the first segment in the playlist window.</td></tr>
-    <tr><td><strong>DSN</strong></td><td>Discontinuity sequence number — how many discontinuities have passed. The Tizen player holds one counter for the whole ladder.</td></tr>
-    <tr><td><strong>PDT</strong></td><td>Program date time — the wall-clock anchor a playlist publishes for its media.</td></tr>
-    <tr><td><strong>IDR</strong></td><td>Instantaneous decoder refresh — the H.264 picture a decoder can start from. HEVC calls it an IRAP.</td></tr>
-    <tr><td><strong>GOP</strong></td><td>Group of pictures — the span between two random access points.</td></tr>
-    <tr><td><strong>DPB</strong></td><td>Decoded picture buffer — the frames a decoder holds. Rungs that disagree on its size force a reallocation on every ABR switch.</td></tr>
-    <tr><td><strong>SSAI</strong></td><td>Server-side ad insertion — ad creatives spliced into the stream before it reaches the device.</td></tr>
-    <tr><td><strong>VPB</strong></td><td>Virtual Player Buffer — a Tizen-like player modelled against the delivery timings measured here.</td></tr>
+    <tr><td><strong>MSN</strong></td><td>Media sequence number: the position of the first segment in the playlist window.</td></tr>
+    <tr><td><strong>DSN</strong></td><td>Discontinuity sequence number: how many discontinuities have passed. The Tizen player holds one counter for the whole ladder.</td></tr>
+    <tr><td><strong>PDT</strong></td><td>Program date time: the wall-clock anchor a playlist publishes for its media.</td></tr>
+    <tr><td><strong>IDR</strong></td><td>Instantaneous decoder refresh: the H.264 picture a decoder can start from. HEVC calls it an IRAP.</td></tr>
+    <tr><td><strong>GOP</strong></td><td>Group of pictures: the span between two random access points.</td></tr>
+    <tr><td><strong>DPB</strong></td><td>Decoded picture buffer: the frames a decoder holds. Rungs that disagree on its size force a reallocation on every ABR switch.</td></tr>
+    <tr><td><strong>SSAI</strong></td><td>Server-side ad insertion: ad creatives spliced into the stream before it reaches the device.</td></tr>
+    <tr><td><strong>VPB</strong></td><td>Virtual Player Buffer: a Tizen-like player modelled against the delivery timings measured here.</td></tr>
     <tr><td><strong>Rebuffering ratio</strong></td><td>Stall time divided by presentation time. This channel is flagged above {{ thresholds.rebuffer_ratio_threshold }}.</td></tr>
   </tbody>
 </table>

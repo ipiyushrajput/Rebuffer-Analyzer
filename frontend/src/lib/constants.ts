@@ -134,9 +134,9 @@ export const AGING_PRESETS = [
 ] as const
 
 export const VPB_MODES = [
-  { id: 'STRICT', label: 'Strict — any time at zero buffer' },
-  { id: 'NORMAL', label: 'Normal — summed outage' },
-  { id: 'OUTAGE_ONLY', label: 'Outage only — no segment downloadable' },
+  { id: 'STRICT', label: 'Strict: any time at zero buffer' },
+  { id: 'NORMAL', label: 'Normal: summed outage' },
+  { id: 'OUTAGE_ONLY', label: 'Outage only: no segment downloadable' },
 ] as const
 
 /**

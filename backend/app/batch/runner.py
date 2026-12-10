@@ -20,6 +20,7 @@ import uuid
 from typing import Any
 
 from app.batch import store
+from app.batch import viewership as batch_viewership
 from app.batch.settings import BatchSettings
 from app.cascada import client as cascada_client
 from app.cascada import service as cascada
@@ -318,6 +319,10 @@ async def _scan(
     not_judged = _not_judged(scan, country)
     await store.add_items(batch_id, measured + not_judged)
     await store.update(batch_id, channels_above=len(measured))
+    # How the selected channels' audience moved, for the report's viewership columns.
+    await batch_viewership.measure(
+        batch_id, measured, source, {entry.service_id: entry for entry in scan.above}
+    )
     if not_judged:
         await store.log(
             batch_id,

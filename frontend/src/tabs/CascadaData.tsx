@@ -38,6 +38,7 @@ import {
 } from '../api/client'
 import { CascadaSessionBanner } from '../components/CascadaSession'
 import { ErrorDataModal } from '../components/ErrorDataModal'
+import { ViewershipModal } from '../components/ViewershipModal'
 import { PageBody, PageHeader } from '../components/layout/PageHeader'
 import { RebufferingModal, formatPct, utcLabel } from '../components/RebufferingModal'
 import {
@@ -102,6 +103,9 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
   // Which source the Rebuffering Data panel shows; it opens on the last scan's.
   const [panelSource, setPanelSource] = useState<DataSource>('realtime')
   const [openErrors, setOpenErrors] = useState<CascadaChannelQuery | null>(null)
+  const [openViewership, setOpenViewership] = useState<CascadaChannelQuery | null>(null)
+  // Which source the Viewership Data panel shows; it opens on the last scan's.
+  const [viewershipSource, setViewershipSource] = useState<DataSource>('realtime')
   const [showComparison, setShowComparison] = useState(true)
   const [handoffNote, setHandoffNote] = useState<string | null>(null)
 
@@ -202,6 +206,21 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
     enabled: openErrors !== null,
   })
 
+  const viewershipData = useQuery({
+    queryKey: [
+      'cascada-viewership',
+      openViewership?.service_id,
+      openViewership?.channel_name,
+      viewershipSource,
+    ],
+    queryFn: () =>
+      endpoints.cascadaViewership({
+        ...(openViewership as CascadaChannelQuery),
+        source: viewershipSource,
+      }),
+    enabled: openViewership !== null,
+  })
+
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase()
     if (!page) return []
@@ -246,6 +265,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
     isSessionError(scanError) ||
     isSessionError(channel.error) ||
     isSessionError(errorData.error) ||
+    isSessionError(viewershipData.error) ||
     isSessionError(historicalChannel.error) ||
     scanState?.status === 'AUTH_FAILED'
 
@@ -279,6 +299,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                   channel.error ??
                   historicalChannel.error ??
                   errorData.error ??
+                  viewershipData.error ??
                   'CASCADA refused the call.',
               )
             }
@@ -301,7 +322,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
               >
                 {(countries.data?.countries ?? []).map((item) => (
                   <option key={item.code} value={item.code}>
-                    {item.code} – {item.name}
+                    {item.code} · {item.name}
                   </option>
                 ))}
               </select>
@@ -482,7 +503,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                         {scanState.insufficient.map((row) => (
                           <li key={row.service_id} className="text-micro text-ink-muted">
                             <span className="font-mono">{row.service_id}</span> {row.channel_name}{' '}
-                            — {row.days_with_data} of {row.days_expected} day(s) carry a value;
+                            : {row.days_with_data} of {row.days_expected} day(s) carry a value;
                             neither flagged nor passed
                           </li>
                         ))}
@@ -498,7 +519,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                         {scanState.no_provider.map((row) => (
                           <li key={row.service_id} className="text-micro text-ink-muted">
                             <span className="font-mono">{row.service_id}</span> {row.channel_name}{' '}
-                            — {row.reason}
+                            : {row.reason}
                           </li>
                         ))}
                       </ul>
@@ -513,7 +534,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                         {scanState.ambiguous.map((row) => (
                           <li key={row.service_id} className="text-micro text-ink-muted">
                             <span className="font-mono">{row.service_id}</span> {row.channel_name}{' '}
-                            — measured with <span className="font-mono">{row.chosen}</span> of{' '}
+                            : measured with <span className="font-mono">{row.chosen}</span> of{' '}
                             {row.candidates.join(', ')}
                           </li>
                         ))}
@@ -530,7 +551,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                         {scanState.failures.map((failure) => (
                           <li key={failure.service_id} className="text-micro text-ink-muted">
                             <span className="font-mono">{failure.service_id}</span>{' '}
-                            {failure.channel_name} — {failure.reason}
+                            {failure.channel_name}: {failure.reason}
                           </li>
                         ))}
                       </ul>
@@ -614,6 +635,7 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                       notJudged={notJudged.get(item.service_id) ?? null}
                       onOpen={() => {
                         setOpenErrors(null)
+                        setOpenViewership(null)
                         setPanelSource(scanState?.source ?? 'realtime')
                         setOpen({
                           service_id: item.service_id,
@@ -621,8 +643,19 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
                           country: item.country,
                         })
                       }}
+                      onOpenViewership={() => {
+                        setOpen(null)
+                        setOpenErrors(null)
+                        setViewershipSource(scanState?.source ?? 'realtime')
+                        setOpenViewership({
+                          service_id: item.service_id,
+                          channel_name: item.name,
+                          country: item.country,
+                        })
+                      }}
                       onOpenErrors={() => {
                         setOpen(null)
+                        setOpenViewership(null)
                         setOpenErrors({
                           service_id: item.service_id,
                           channel_name: item.name,
@@ -673,6 +706,35 @@ export function CascadaDataTab({ onAnalyse, onBulk }: Props) {
         />
       )}
 
+      {openViewership && (
+        <ViewershipModal
+          query={openViewership}
+          source={viewershipSource}
+          onSourceChange={setViewershipSource}
+          channel={viewershipData.data ?? null}
+          loading={viewershipData.isPending}
+          error={
+            viewershipData.isError && !isSessionError(viewershipData.error)
+              ? message(viewershipData.error)
+              : null
+          }
+          showComparison={showComparison}
+          onToggleComparison={setShowComparison}
+          onClose={() => setOpenViewership(null)}
+          analysable={Boolean(
+            page?.channels.find((item) => item.service_id === openViewership.service_id)
+              ?.analysable,
+          )}
+          onAnalyse={(target) => {
+            const found = page?.channels.find(
+              (item) => item.service_id === openViewership.service_id,
+            )
+            if (found) onAnalyse(target, prefillFor(found))
+            setOpenViewership(null)
+          }}
+        />
+      )}
+
       {openErrors && (
         <ErrorDataModal
           query={openErrors}
@@ -704,6 +766,7 @@ function ChannelRow({
   notJudged,
   onOpen,
   onOpenErrors,
+  onOpenViewership,
   onAnalyse,
 }: {
   channel: CatalogueChannel
@@ -713,6 +776,7 @@ function ChannelRow({
   notJudged: string | null
   onOpen: () => void
   onOpenErrors: () => void
+  onOpenViewership: () => void
   onAnalyse: (target: 'realtime' | 'aging') => void
 }) {
   const above = measured?.above_threshold ?? false
@@ -750,6 +814,9 @@ function ChannelRow({
           </button>
           <button type="button" className="btn-ghost btn-sm" onClick={onOpenErrors}>
             Error Data
+          </button>
+          <button type="button" className="btn-ghost btn-sm" onClick={onOpenViewership}>
+            Viewership Data
           </button>
           <button
             type="button"

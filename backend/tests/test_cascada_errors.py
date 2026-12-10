@@ -223,7 +223,7 @@ def test_the_error_csv_is_a_table_of_counts_with_its_context_after_it() -> None:
     assert rows[0] == list(exports.ERROR_COLUMNS)
     assert rows[1] == ["2026-09-21T00:00:00+00:00", "881", ""]
     about = {row[0]: row[1] for row in rows[FIXTURE_MINUTES + 2 :] if len(row) == 2}
-    assert about["report"] == "Samsung TV Plus — CASCADA error report"
+    assert about["report"] == "Samsung TV Plus CASCADA error report"
     assert about["total_errors"] == "231480"
     assert about["threshold_per_min"].startswith("not set")
 

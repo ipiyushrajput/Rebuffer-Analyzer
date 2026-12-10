@@ -25,7 +25,7 @@ import { IconAging, IconDownload, IconPulse } from './ui/icons'
 
 /** An error count as the panel writes it: grouped thousands, `digits` places at most. */
 export function formatCount(value: number | null | undefined, digits = 0): string {
-  if (value === null || value === undefined) return '—'
+  if (value === null || value === undefined) return 'n/a'
   return value.toLocaleString('en-US', { maximumFractionDigits: digits })
 }
 
@@ -36,14 +36,14 @@ export function formatCount(value: number | null | undefined, digits = 0): strin
  * type size do not fit its width.
  */
 export function formatCompact(value: number | null | undefined): string {
-  if (value === null || value === undefined) return '—'
+  if (value === null || value === undefined) return 'n/a'
   if (Math.abs(value) < 1_000_000) return formatCount(value)
   return value.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 })
 }
 
 /** A relative change with its sign, or a dash when there is no comparison week. */
 export function formatChange(value: number | null | undefined): string {
-  if (value === null || value === undefined) return '—'
+  if (value === null || value === undefined) return 'n/a'
   return `${value > 0 ? '+' : ''}${value.toFixed(1)} %`
 }
 
@@ -138,7 +138,7 @@ export function ErrorDataModal({
             />
             <MetricTile
               label="Minutes above"
-              value={threshold === null ? '—' : channel.minutes_above}
+              value={threshold === null ? 'n/a' : channel.minutes_above}
               tone={channel.minutes_above > 0 ? 'violet' : 'default'}
             />
             <MetricTile

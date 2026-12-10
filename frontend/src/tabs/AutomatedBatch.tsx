@@ -17,6 +17,7 @@ import {
   ApiError,
   endpoints,
   type Batch,
+  type BatchViewership,
   type BatchEstimate,
   type DataSource,
   type CatalogueChannel,
@@ -42,6 +43,7 @@ import {
   IconStop,
 } from '../components/ui/icons'
 import { LIVE_POLL_MS } from '../lib/constants'
+import { compact } from '../lib/viewership'
 
 /** CASCADA reports on what viewers watch, which is production. There is no environment here. */
 const ENVIRONMENT = 'PRD'
@@ -74,11 +76,11 @@ function message(error: unknown): string {
 }
 
 function utc(iso: string | null): string {
-  return iso ? iso.replace('T', ' ').replace('+00:00', '').slice(0, 16) : '—'
+  return iso ? iso.replace('T', ' ').replace('+00:00', '').slice(0, 16) : 'n/a'
 }
 
 function dateOnly(iso: string | null): string {
-  return iso ? iso.slice(0, 10) : '—'
+  return iso ? iso.slice(0, 10) : 'n/a'
 }
 
 /** How far a running batch has got, in the words the operator needs. */
@@ -264,7 +266,7 @@ export function AutomatedBatchTab() {
                 >
                   {(countries.data?.countries ?? []).map((item) => (
                     <option key={item.code} value={item.code}>
-                      {item.code} – {item.name}
+                      {item.code} · {item.name}
                     </option>
                   ))}
                 </select>
@@ -631,6 +633,10 @@ export function AutomatedBatchTab() {
                           Avg Rebuffering Ratio ({detail.data.data_source},{' '}
                           {dateOnly(detail.data.window_from)} → {dateOnly(detail.data.window_to)})
                         </th>
+                        <th>High RR last week?</th>
+                        <th className="text-right">Avg viewership (this week)</th>
+                        <th className="text-right">Avg viewership (last week)</th>
+                        <th>Viewership</th>
                         <th>Status</th>
                         <th>Issues</th>
                       </tr>
@@ -643,8 +649,9 @@ export function AutomatedBatchTab() {
                           </td>
                           <td className="font-mono text-small text-ink-soft">{row.service_id}</td>
                           <td className="text-right font-mono text-small text-pink-600">
-                            {row.average_pct === null ? '—' : `${row.average_pct.toFixed(3)} %`}
+                            {row.average_pct === null ? '' : `${row.average_pct.toFixed(3)} %`}
                           </td>
+                          <ViewershipCells values={row.viewership} />
                           <td>
                             <span
                               className={
@@ -662,7 +669,7 @@ export function AutomatedBatchTab() {
                             className="max-w-160 whitespace-pre-line text-small text-ink-soft"
                             title={row.summary ?? undefined}
                           >
-                            {row.issues || row.summary || row.error || '—'}
+                            {row.issues || row.summary || row.error || ''}
                           </td>
                         </tr>
                       ))}
@@ -725,6 +732,60 @@ export function AutomatedBatchTab() {
           )}
         </div>
       </PageBody>
+    </>
+  )
+}
+
+/** High RR last week? | this week | last week | how it moved, as the batch report states them. */
+function ViewershipCells({ values }: { values?: BatchViewership | null }) {
+  if (!values || Object.keys(values).length === 0) {
+    return (
+      <>
+        <td />
+        <td />
+        <td />
+        <td />
+      </>
+    )
+  }
+  const per = values.granularity === 'day' ? 'day' : 'min'
+  const amount = (value: number | null | undefined) =>
+    value === null || value === undefined ? 'n/a' : `${compact(value)} / ${per}`
+  const verdict = values.change?.verdict ?? ''
+  return (
+    <>
+      <td className="text-small">
+        {values.high_rr_last_week === null || values.high_rr_last_week === undefined
+          ? 'n/a'
+          : values.high_rr_last_week
+            ? 'Yes'
+            : 'No'}
+      </td>
+      <td className="text-right font-mono text-small text-ink-soft" title={values.unit}>
+        {amount(values.current)}
+      </td>
+      <td className="text-right font-mono text-small text-ink-soft" title={values.unit}>
+        {amount(values.previous)}
+      </td>
+      <td className="text-small">
+        {verdict ? (
+          <span
+            className={
+              verdict === 'Dropped'
+                ? 'chip-pink'
+                : verdict === 'Increased'
+                  ? 'chip-clean'
+                  : 'chip-neutral'
+            }
+          >
+            {values.change?.text}
+          </span>
+        ) : (
+          <span className="text-ink-muted" title={values.error || undefined}>
+            {values.error ? 'Not measured' : ''}
+          </span>
+        )}
+      </td>
     </>
   )
 }

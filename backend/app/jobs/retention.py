@@ -7,7 +7,7 @@ Everything a run, a batch or a CASCADA scan leaves behind expires after `retenti
   the same `purge.purge_job` the Delete button uses;
 * raw samples and ordinary polls of a run still within the window, but older than the sample
   retention (a long aging run), go on their own;
-* finished batches with their channels and log, and the three CASCADA sample tables;
+* finished batches with their channels and log, and the four CASCADA sample tables;
 * recordings on local disk and objects in local storage. In S3 the bucket's lifecycle rules
   expire objects by their `retention` tag (docs/INFRA_REQUEST.md); deleting a run deletes its
   folder too, so S3 never depends on the rules alone.
@@ -42,6 +42,7 @@ from app.db.models import (
     CascadaDailySample,
     CascadaErrorSample,
     CascadaSample,
+    CascadaViewershipSample,
     PlayerSample,
     PlaylistSample,
     PlaylistSnapshot,
@@ -199,7 +200,12 @@ async def _expire_batches(cutoff: dt.datetime, result: PassResult) -> None:
 
 
 async def _expire_cascada(cutoff: dt.datetime, result: PassResult) -> None:
-    for model in (CascadaSample, CascadaDailySample, CascadaErrorSample):
+    for model in (
+        CascadaSample,
+        CascadaDailySample,
+        CascadaErrorSample,
+        CascadaViewershipSample,
+    ):
         result.add("cascada", await delete_in_chunks(model, model.fetched_at < cutoff, chunk=500))
 
 

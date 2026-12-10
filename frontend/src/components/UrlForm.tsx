@@ -114,7 +114,7 @@ export function UrlForm({
   value,
   onChange,
   disabled,
-  recordLabel = 'Record stream — every segment of every rendition',
+  recordLabel = 'Record stream: every segment of every rendition',
 }: Props) {
   // Realtime and Aging both render this form and stay mounted, so every id is made unique to
   // its instance; a fixed id here appeared twice in the page.
@@ -154,7 +154,7 @@ export function UrlForm({
           <input
             id={fid('channel-name')}
             className="input"
-            placeholder="Samsung TV Plus — Channel 1"
+            placeholder="Samsung TV Plus: Channel 1"
             value={value.channel_name}
             onChange={(e) => set({ channel_name: e.target.value })}
             disabled={disabled}
@@ -267,7 +267,7 @@ export function UrlForm({
           </div>
 
           <fieldset>
-            <legend className="field-label">Check sets — the baseline always runs</legend>
+            <legend className="field-label">Check sets: the baseline always runs</legend>
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {CHECK_SETS.map((set_) => (
                 <Toggle
@@ -283,7 +283,7 @@ export function UrlForm({
 
           <fieldset>
             <legend className="field-label">
-              Clear keys for encrypted channels — held in memory, never stored or printed
+              Clear keys for encrypted channels: held in memory, never stored or printed
             </legend>
             <div className="flex flex-wrap items-center gap-2">
               <input

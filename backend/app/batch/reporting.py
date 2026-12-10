@@ -240,7 +240,7 @@ async def build(batch_id: str) -> dict[str, Any]:
 
     stored_csv = await service.store_report(
         handle_id=batch_id,
-        channel_name=f"Automated batch — {finished['country']}",
+        channel_name=f"Automated batch: {finished['country']}",
         job_type="batch",
         fmt="csv",
         data=exports.csv_bytes(finished),
@@ -249,7 +249,7 @@ async def build(batch_id: str) -> dict[str, Any]:
     )
     stored_xlsx = await service.store_report(
         handle_id=batch_id,
-        channel_name=f"Automated batch — {finished['country']}",
+        channel_name=f"Automated batch: {finished['country']}",
         job_type="batch",
         fmt="xlsx",
         data=exports.xlsx_bytes(finished),

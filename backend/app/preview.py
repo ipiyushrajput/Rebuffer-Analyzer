@@ -45,8 +45,8 @@ DIRECT_ONLY = "direct-only"
 PROXY = "proxy"
 MODES = (DIRECT_FIRST, DIRECT_ONLY, PROXY)
 LABELS = {
-    DIRECT_FIRST: "Direct from the CDN; through StreamLens only where the browser cannot",
-    DIRECT_ONLY: "Direct from the CDN only; never through StreamLens",
+    DIRECT_FIRST: "CDN first, StreamLens fallback",
+    DIRECT_ONLY: "CDN only",
     PROXY: "Always through StreamLens",
 }
 # One probe request each for the master, a rendition and a segment, at most.

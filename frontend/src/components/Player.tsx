@@ -76,7 +76,7 @@ export function explainDrm(details: string, systemLabel: string): string {
         'Encrypted Media Extensions are available only on a secure context: an HTTPS origin, ' +
         'http://localhost or http://127.0.0.1. Open the app on the deployment host itself, ' +
         'trust this origin in Chrome, or serve the page over HTTPS. The analysis is ' +
-        'unaffected either way — the segments are decrypted on the backend.'
+        'unaffected either way: the segments are decrypted on the backend.'
       )
     case 'keySystemNoSession':
       return `The browser granted ${systemLabel} access and then created no key session.`
@@ -116,7 +116,7 @@ export function Player({ src, onEvent, drm, preview }: Props) {
   /* Fragments decrypted in the browser, so the first one is logged and the rest are not. */
   const decryptedRef = useRef<number>(0)
   const [overlay, setOverlay] = useState<Overlay>({
-    level: '—',
+    level: 'n/a',
     bitrate: null,
     buffer: 0,
     dropped: 0,
@@ -138,7 +138,7 @@ export function Player({ src, onEvent, drm, preview }: Props) {
       video.pause()
       video.removeAttribute('src')
       video.load()
-      setOverlay({ level: '—', bitrate: null, buffer: 0, dropped: 0, stalls: 0 })
+      setOverlay({ level: 'n/a', bitrate: null, buffer: 0, dropped: 0, stalls: 0 })
       setError(null)
       return undefined
     }
@@ -288,7 +288,7 @@ export function Player({ src, onEvent, drm, preview }: Props) {
         levelRef.current = data.level
         setOverlay((o) => ({
           ...o,
-          level: level ? `${level.width}x${level.height}` : '—',
+          level: level ? `${level.width}x${level.height}` : 'n/a',
           bitrate: level?.bitrate ?? null,
         }))
         onEvent({
@@ -338,7 +338,7 @@ export function Player({ src, onEvent, drm, preview }: Props) {
         onEvent({
           event: 'error',
           error_type: data.type,
-          details: explained ? `${data.details} — ${explained}` : String(data.details),
+          details: explained ? `${data.details}: ${explained}` : String(data.details),
           fatal: data.fatal,
           variant: currentVariant,
         })

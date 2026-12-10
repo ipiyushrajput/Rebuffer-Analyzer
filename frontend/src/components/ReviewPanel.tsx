@@ -108,7 +108,7 @@ export function ReviewPanel({ jobId, finding }: { jobId: string; finding: Findin
           {mine && (
             <p className="text-micro text-ink-muted">
               Marked {mine.verdict === 'confirmed' ? 'confirmed' : 'a false positive'}
-              {mine.note ? ` — ${mine.note}` : ''}
+              {mine.note ? `: ${mine.note}` : ''}
             </p>
           )}
           {verdict.error && <InlineAlert tone="error">{String(verdict.error)}</InlineAlert>}
@@ -121,7 +121,7 @@ export function ReviewPanel({ jobId, finding }: { jobId: string; finding: Findin
               <div key={item.id} className="flex items-start justify-between gap-2">
                 <p className="text-small text-ink-soft">
                   <span className="chip-violet">Acknowledged</span>{' '}
-                  {item.variant ? `on ${item.variant}` : 'on every rendition'} — {item.note}
+                  {item.variant ? `on ${item.variant}` : 'on every rendition'}: {item.note}
                   {item.expires_at && (
                     <span className="text-micro text-ink-muted"> (until {item.expires_at.slice(0, 10)})</span>
                   )}

@@ -382,7 +382,8 @@ from `.env` into the repository.
 
 **Schema**: `channels`, `jobs`, `bulk_items`, `findings`, `incidents`, `samples_playlist`,
 `samples_segment`, `samples_player`, `virtual_buffer`, `playlist_snapshots`, `reports`,
-`settings`, `cascada_samples`, `cascada_daily_samples`, `cascada_error_samples`, `batches`,
+`settings`, `cascada_samples`, `cascada_daily_samples`, `cascada_error_samples`,
+`cascada_viewership_samples`, `batches`,
 `batch_items`, `batch_logs`, `batch_schedules`,
 each sample table indexed on `(job_id, variant, ts)` and on `(job_id, ts)`.
 
@@ -447,6 +448,8 @@ GET    /api/cascada/channel/historical/report.{csv|xlsx}
 GET    /api/cascada/providers   ·  POST /api/cascada/providers/refresh
 GET    /api/cascada/channel/errors?service_id=&channel_name=&country=&refresh=
 GET    /api/cascada/channel/errors/report.{csv|xlsx}
+GET    /api/cascada/channel/viewership?service_id=&channel_name=&country=&source=realtime|historical&refresh=
+GET    /api/cascada/channel/viewership/report.{csv|xlsx}?…&source=
 POST   /api/cascada/scans {country, source: realtime|historical}  ·  GET|DELETE /api/cascada/scans/{id}
 GET    /api/cascada/scans/{id}/report.{csv|xlsx}
 
@@ -587,6 +590,14 @@ in UTC, the clock the window is defined in.
 While CASCADA answers, a panel shows what it is fetching, for which channel, and the seconds
 waited so far, with the tiles and the chart held in place.
 
+### Viewership data
+
+**Viewership Data** sits beside Rebuffering Data and Error Data on each channel. Realtime is
+the same GET with `target_metrics[]=view_time_in_sec` (answered as `viewing_time`, one value
+per minute, this week against the last); Historical is the daily POST with
+`"target_metrics": ["viewing_time"]` over the last fourteen complete days, split into the two
+weeks. The axis and tiles read in K / M (54611 is 54K).
+
 ### Historical rebuffering
 
 The same question from a second CASCADA source: `POST /api/data/v1/historical` with
@@ -685,7 +696,12 @@ every one of them is above threshold.
 
 **The report** is written as a table, the same way the CASCADA reports are: `Channel Name`,
 `Service ID`, `Country`, `Avg Rebuffering Ratio (7 days)` labelled from the window actually
-used, `Week [start date - end date]`, `Issues`, `Analysis Summary`.
+used, `High RR Last week?`, `Avg Viewership (current week)`, `Avg Viewership (last week)`,
+`Viewership drops`, `Week [start date - end date]`, `Issues`, `Analysis Summary`.
+
+The four viewership columns are measured for each channel above threshold once it is
+selected. A week-on-week change within ±10% (`viewership_constant_band_pct`) reads
+`Constant`; anything else reads e.g. `Dropped 100K (-33%)` or `Increased 40K (+12%)`.
 
 The last two columns are written for the content partner the report goes to:
 - **Content.** Only ERROR and CRITICAL findings appear, with no rule identifiers and nothing

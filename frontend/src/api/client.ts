@@ -424,6 +424,32 @@ export interface CascadaErrorChannel {
   comparison: CascadaPoint[]
 }
 
+/** One channel's viewing time this week and last week (`app/cascada/viewership.py`). */
+export interface CascadaViewershipChannel {
+  metric: 'viewership'
+  source: DataSource
+  granularity: 'minute' | 'day'
+  /** The unit CASCADA stated for viewing time. */
+  unit: string
+  service_id: string
+  channel_name: string
+  country: string
+  average: number | null
+  previous_average: number | null
+  max: number | null
+  max_at: string | null
+  points_counted: number
+  points_missing: number
+  change: { verdict: '' | 'Dropped' | 'Constant' | 'Increased'; amount: number | null; percent: number | null; text: string }
+  constant_band_pct: number
+  truncated: boolean
+  fetched_at: string
+  cached: boolean
+  window: CascadaWindow
+  origin: CascadaPoint[]
+  comparison: CascadaPoint[]
+}
+
 export interface CascadaFailure {
   service_id: string
   channel_name: string
@@ -635,6 +661,21 @@ export const endpoints = {
   cascadaErrorsReportUrl: (params: CascadaChannelQuery, fmt: 'csv' | 'xlsx') =>
     api.url(`/cascada/channel/errors/report.${fmt}?${cascadaChannelQuery(params)}`),
 
+  cascadaViewership: (
+    params: CascadaChannelQuery & { source: DataSource; refresh?: boolean },
+  ) =>
+    api.get<CascadaViewershipChannel>(
+      `/cascada/channel/viewership?${cascadaChannelQuery(params)}&source=${params.source}`,
+    ),
+  cascadaViewershipReportUrl: (
+    params: CascadaChannelQuery,
+    source: DataSource,
+    fmt: 'csv' | 'xlsx',
+  ) =>
+    api.url(
+      `/cascada/channel/viewership/report.${fmt}?${cascadaChannelQuery(params)}&source=${source}`,
+    ),
+
   startCascadaScan: (body: { country: string; concurrency?: number; source?: DataSource }) =>
     api.post<CascadaScan>('/cascada/scans', body),
   readCascadaScan: (id: string) => api.get<CascadaScan>(`/cascada/scans/${id}`),
@@ -790,6 +831,20 @@ export interface BatchItem {
   /** The report's Analysis Summary cell: each issue explained under the same number. */
   summary: string | null
   correlation: Record<string, unknown>
+  /** Viewing time this week and last, and last week's rebuffering (`app/batch/viewership.py`). */
+  viewership?: BatchViewership | null
+}
+
+export interface BatchViewership {
+  source?: DataSource
+  unit?: string
+  granularity?: 'minute' | 'day' | ''
+  current?: number | null
+  previous?: number | null
+  change?: { verdict: string; text: string }
+  previous_average_pct?: number | null
+  high_rr_last_week?: boolean | null
+  error?: string
 }
 
 export interface Batch {

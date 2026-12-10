@@ -180,7 +180,7 @@ async def build_timeline(
                 "seq": row.seq,
                 "msn": row.msn,
                 "summary": (
-                    f"poll #{row.seq} {row.variant} HTTP {row.status or '—'}"
+                    f"poll #{row.seq} {row.variant} HTTP {row.status or 'n/a'}"
                     + (f" MSN {row.msn}–{row.last_msn}" if row.msn is not None else "")
                 ),
                 "detail": row.error or "",
@@ -202,7 +202,7 @@ async def build_timeline(
                 "ok": ok,
                 "ms": row.download_ms,
                 "msn": row.msn,
-                "summary": f"segment MSN {row.msn} {row.variant} HTTP {row.http_status or '—'}",
+                "summary": f"segment MSN {row.msn} {row.variant} HTTP {row.http_status or 'n/a'}",
                 "detail": row.uri,
             }
         )

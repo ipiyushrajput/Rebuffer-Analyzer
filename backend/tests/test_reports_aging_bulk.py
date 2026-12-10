@@ -137,7 +137,7 @@ def test_a_report_carries_an_escalation_block_per_owner(origin: FixtureServer) -
         html = client.get(f"/api/reports/{report_id}/download").text
         client.delete(f"/api/realtime/sessions/{session_id}")
 
-    assert "Escalation — ready to send" in html
+    assert "Escalation: ready to send" in html
     assert "[TV Plus]" in html
     assert "Required fix" in html
 

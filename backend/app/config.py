@@ -219,6 +219,9 @@ class Thresholds(BaseModel):
     # with the audience and one number cannot mean the same thing for every channel. 0 draws
     # no threshold and states no above/below verdict; a team that has a number sets it here.
     cascada_error_threshold_per_min: float = 0.0
+    # Week-on-week viewing time within this many percent either way reads "Constant" in the
+    # batch report; past it, "Dropped" or "Increased" with the amount and the percentage.
+    viewership_constant_band_pct: float = 10.0
     # The current window. CASCADA answers with this window tagged `origin` and the week before
     # it tagged `comparison`, which is what makes the week-over-week overlay possible.
     cascada_window_days: int = 7

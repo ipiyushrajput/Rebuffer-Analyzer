@@ -370,7 +370,7 @@ function ScheduleTable() {
     <Card>
       <CardHeader
         title="Weekly firing"
-        subtitle={`A country fires on its weekday and time, and is skipped with a recorded reason when a batch for it is still running or fewer than ${gap} days have passed since its last success.`}
+        subtitle={`Skipped while a batch is running or within ${gap} days of the last success.`}
         actions={
           available.length > 0 && (
             <div className="flex items-center gap-2">
@@ -496,16 +496,16 @@ function ScheduleTable() {
                     className="font-mono text-micro text-ink-soft"
                     title={utcTitle(row.last_fired_at)}
                   >
-                    {row.last_fired_at ? localDateTime(row.last_fired_at) : '—'}
+                    {row.last_fired_at ? localDateTime(row.last_fired_at) : 'n/a'}
                   </td>
                   <td
                     className="font-mono text-micro text-ink-soft"
                     title={utcTitle(row.last_success_at)}
                   >
-                    {row.last_success_at ? localDateTime(row.last_success_at) : '—'}
+                    {row.last_success_at ? localDateTime(row.last_success_at) : 'n/a'}
                   </td>
                   <td className="max-w-[320px] text-micro text-ink-muted">
-                    {row.last_reason ?? '—'}
+                    {row.last_reason ?? 'n/a'}
                   </td>
                   <td>
                     <button

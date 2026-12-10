@@ -61,6 +61,7 @@ def item_payload(row: BatchItem) -> dict[str, Any]:
         "issues": row.issues,
         "summary": row.summary,
         "correlation": row.correlation or {},
+        "viewership": row.viewership or {},
     }
 
 

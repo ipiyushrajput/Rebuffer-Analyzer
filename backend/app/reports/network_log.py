@@ -303,7 +303,7 @@ def har_poll_entries(poll: dict[str, Any], body: str, user_agent: str) -> Iterat
                 "receive": max(total - ttfb, 0.0) if total >= 0 and ttfb >= 0 else 0.0,
             },
             "comment": f"{poll['layer']} {poll['variant']} poll #{poll['seq']}"
-            + (f" — {poll['error']}" if poll.get("error") and last else ""),
+            + (f": {poll['error']}" if poll.get("error") and last else ""),
         }
 
 

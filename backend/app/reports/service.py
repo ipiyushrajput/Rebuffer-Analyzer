@@ -228,7 +228,7 @@ async def generate_bulk(
     highest_risk = max((r.get("risk_score") or 0 for r in rows), default=0.0)
     consolidated_record = await store_report(
         handle_id=parent.id,
-        channel_name=f"Bulk — {len(rows)} channel(s)",
+        channel_name=f"Bulk: {len(rows)} channel(s)",
         job_type="bulk",
         fmt="html",
         data=consolidated_html.encode("utf-8"),
@@ -238,7 +238,7 @@ async def generate_bulk(
     )
     archive_record = await store_report(
         handle_id=parent.id,
-        channel_name=f"Bulk — {len(rows)} channel(s)",
+        channel_name=f"Bulk: {len(rows)} channel(s)",
         job_type="bulk",
         fmt="zip",
         data=archive_bytes,
@@ -528,8 +528,8 @@ async def build_stored_evidence_bundle(job_id: str) -> bytes | None:
         ]
         if recording.get("available"):
             lines.append(
-                f"The run was recorded: {recording['segments']} segment(s) are on disk — "
-                "download the recording for the media."
+                f"The run was recorded: {recording['segments']} segment(s) are on disk. "
+                "Download the recording for the media."
             )
         else:
             lines.append("The run was not recorded, so no media is kept for it.")

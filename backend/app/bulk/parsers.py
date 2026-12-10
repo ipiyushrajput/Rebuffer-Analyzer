@@ -235,7 +235,7 @@ TEMPLATE_COLUMNS = (
 )
 
 TEMPLATE_EXAMPLE = {
-    "channel_name": "Samsung TV Plus — Example Channel",
+    "channel_name": "Samsung TV Plus Example Channel",
     "playback_url": "https://cdn.example/live/example/master.m3u8",
     "channel_id": "TVP-1001",
     "country": "IN",

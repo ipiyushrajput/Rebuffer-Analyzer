@@ -37,15 +37,15 @@ describe('the breaches drawn over the week', () => {
 })
 
 describe('how measurements are written', () => {
-  it('states a percentage to three places and an absent one as a dash', () => {
+  it('states a percentage to three places and an absent one as n/a', () => {
     expect(formatPct(0.12452777)).toBe('0.125 %')
     expect(formatPct(0.2)).toBe('0.200 %')
-    expect(formatPct(null)).toBe('—')
-    expect(formatPct(undefined)).toBe('—')
+    expect(formatPct(null)).toBe('n/a')
+    expect(formatPct(undefined)).toBe('n/a')
   })
 
   it('writes a timestamp as UTC without its offset', () => {
     expect(utcLabel('2026-09-17T05:13:00+00:00')).toBe('2026-09-17 05:13:00')
-    expect(utcLabel(null)).toBe('—')
+    expect(utcLabel(null)).toBe('n/a')
   })
 })
