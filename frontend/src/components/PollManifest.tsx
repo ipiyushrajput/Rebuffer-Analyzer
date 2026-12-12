@@ -130,7 +130,7 @@ function PollLine({ poll }: { poll: PollData }) {
       </span>
       <span>·</span>
       <span className={cx('font-mono', poll.status >= 200 && poll.status < 300 ? '' : 'text-pink-600')}>
-        HTTP {poll.status || '—'}
+        HTTP {poll.status || 'n/a'}
       </span>
       {poll.ttfb_ms != null && <span className="font-mono">· TTFB {Math.round(poll.ttfb_ms)} ms</span>}
       {poll.msn != null && <span className="font-mono">· MSN {poll.msn}</span>}

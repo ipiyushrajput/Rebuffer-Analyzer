@@ -1133,16 +1133,18 @@ def test_an_unbalanced_cue_out_fires_and_a_closed_break_passes() -> None:
     assert "ADS-900" in closed_ids
 
 
-def test_a_break_missing_its_discontinuity_fires() -> None:
+def test_cue_markers_around_one_encode_need_no_discontinuity() -> None:
+    """An origin that marks a break without splicing anything carries no discontinuity, and
+    that is correct: ADS-003 stays silent and the break passes."""
     playlist = parse_media(
         render_media_playlist(
             PlaylistSpec(segment_count=10, cue_out_at=2, cue_in_at=7, cue_out_duration=30.0)
         ),
         BASE,
     )
-    assert "ADS-003" in ids(
-        ads_rules.check_cue_windows(playlist, variant="720p", layer=LAYER, thresholds=T)
-    )
+    found = ids(ads_rules.check_cue_windows(playlist, variant="720p", layer=LAYER, thresholds=T))
+    assert "ADS-003" not in found
+    assert "ADS-900" in found
 
 
 def test_a_break_delivering_a_different_duration_fires() -> None:

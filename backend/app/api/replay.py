@@ -49,14 +49,16 @@ async def replay_job(job_id: str) -> dict[str, Any]:
         record_stream=False,
         replay_of=original,
     )
-    name = (job.channel_name or "(unnamed channel)").removesuffix(" — replay")[:240]
+    original_name = job.channel_name or "(unnamed channel)"
+    # A replay of a replay keeps one suffix; runs named before " (replay)" carried a dash.
+    name = original_name.removesuffix(" — replay").removesuffix(" (replay)")[:240]
     handle = await job_manager.submit(
         job_type=job.type if job.type in ("realtime", "aging") else "realtime",
         playback_url=job.playback_url or "",
         origin_url=job.origin_url,
         cdn_url=job.cdn_url,
         ssai_url=job.ssai_url,
-        channel_name=f"{name} — replay",
+        channel_name=f"{name} (replay)",
         options=options,
         parent_job_id=original,
     )

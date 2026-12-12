@@ -58,10 +58,9 @@ export function ChartCard({
   )
 }
 
-const NO_SEGMENTS = 'No segment has been sampled yet. This chart draws one point per segment fetch.'
-const NO_SNAPSHOTS = 'No playlist poll has completed yet.'
-const NO_PLAYER =
-  'The player on this host has reported no sample. A player error is shown beside the video.'
+const NO_SEGMENTS = 'Waiting for the first segment.'
+const NO_SNAPSHOTS = 'Waiting for the first playlist poll.'
+const NO_PLAYER = 'Waiting for playback in this browser.'
 
 /** The engine's own account of why nothing was sampled, when it has one. */
 function noSegments(reason?: string): string {
@@ -197,7 +196,7 @@ export function PlayedRungChart({ samples }: { samples: PlayerSample[] }) {
       empty={
         samples.some((s) => s.bitrate)
           ? undefined
-          : `${NO_PLAYER} The rung is read from the player, so it needs playback to start.`
+          : NO_PLAYER
       }
     >
       <Chart option={option} />
@@ -624,7 +623,7 @@ export function VirtualBufferChart({
       title="12 · Virtual Player Buffer"
       empty={
         points.length === 0 && playerSamples.length === 0
-          ? 'The buffer model starts once the first segment of a rung has been measured.'
+          ? 'Waiting for the first measured segment.'
           : undefined
       }
     >
@@ -811,7 +810,7 @@ export function PlaylistStateChart({
       note={STATE_ORDER.join(' · ')}
       empty={
         transitions.length === 0
-          ? 'No playlist has changed state yet. Every rung has stayed in the state it started in.'
+          ? 'No state change yet.'
           : undefined
       }
     >

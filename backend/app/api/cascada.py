@@ -17,7 +17,16 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.cascada import client, errors, exports, historical, providers, service, store
+from app.cascada import (
+    client,
+    errors,
+    exports,
+    historical,
+    providers,
+    service,
+    store,
+    viewership,
+)
 from app.cascada.auth import (
     ACCEPTED_COOKIES,
     CSRF_COOKIE,
@@ -307,6 +316,62 @@ async def download_channel_errors_report(
     if fmt == "csv":
         return _attachment(exports.errors_csv(entry).encode("utf-8"), CSV_MEDIA, filename)
     return _attachment(exports.errors_xlsx(entry), XLSX_MEDIA, filename)
+
+
+# -- one channel's viewership ------------------------------------------------
+
+
+ViewershipSource = Literal["realtime", "historical"]
+
+
+async def _viewership_for_request(
+    service_id: str, channel_name: str, country: str, source: str, refresh: bool
+) -> viewership.ViewershipWindow:
+    try:
+        if source == viewership.HISTORICAL:
+            return await viewership.historical_window(
+                service_id=service_id, channel_name=channel_name, country=country, refresh=refresh
+            )
+        return await viewership.realtime_window(
+            service_id=service_id, channel_name=channel_name, country=country, refresh=refresh
+        )
+    except CascadaAuthError as exc:
+        raise _auth_http(exc) from exc
+    except historical.ProviderNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CascadaError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/channel/viewership")
+async def read_channel_viewership(
+    service_id: str = Query(..., min_length=1, description="The channel's SVC_ID"),
+    channel_name: str = Query(..., min_length=1),
+    country: str = Query("", max_length=8),
+    source: ViewershipSource = Query("realtime"),
+    refresh: bool = Query(False, description="Ignore the stored window and ask CASCADA again"),
+) -> dict[str, Any]:
+    """One channel's viewing time this week and last week: per minute, or per day."""
+    entry = await _viewership_for_request(service_id, channel_name, country, source, refresh)
+    return entry.as_dict()
+
+
+@router.get("/channel/viewership/report.{fmt}")
+async def download_channel_viewership_report(
+    fmt: str,
+    service_id: str = Query(..., min_length=1),
+    channel_name: str = Query(..., min_length=1),
+    country: str = Query("", max_length=8),
+    source: ViewershipSource = Query("realtime"),
+) -> Response:
+    """One channel's viewing time for both weeks, as CSV or XLSX."""
+    if fmt not in ("csv", "xlsx"):
+        raise HTTPException(status_code=400, detail="Format must be csv or xlsx")
+    entry = await _viewership_for_request(service_id, channel_name, country, source, False)
+    filename = exports.channel_filename(service_id, fmt, prefix=f"viewership_{source}")
+    if fmt == "csv":
+        return _attachment(exports.viewership_csv(entry).encode("utf-8"), CSV_MEDIA, filename)
+    return _attachment(exports.viewership_xlsx(entry), XLSX_MEDIA, filename)
 
 
 # -- the country scan --------------------------------------------------------

@@ -239,7 +239,7 @@ def _readme(summary: dict[str, Any], clips: list[Clip], notes: list[str]) -> str
         "",
     ]
     for clip in clips:
-        lines.append(f"{clip.name}: {clip.label} — {len(clip.segments)} segment(s)")
+        lines.append(f"{clip.name}: {clip.label}, {len(clip.segments)} segment(s)")
     if notes:
         lines += ["", "Notes:"] + [f"  - {note}" for note in notes]
     return "\n".join(lines) + "\n"

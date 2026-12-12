@@ -28,12 +28,12 @@ import { IconAging, IconDownload, IconPulse } from './ui/icons'
 export { aboveOnly } from './CascadaChart'
 
 export function formatPct(value: number | null | undefined, digits = 3): string {
-  return value === null || value === undefined ? '—' : `${value.toFixed(digits)} %`
+  return value === null || value === undefined ? 'n/a' : `${value.toFixed(digits)} %`
 }
 
 /** A UTC timestamp as the product writes them, with the viewer's own clock on hover. */
 export function utcLabel(iso: string | null): string {
-  if (!iso) return '—'
+  if (!iso) return 'n/a'
   return iso.replace('T', ' ').replace('+00:00', '').slice(0, 19)
 }
 
@@ -73,7 +73,7 @@ export const SOURCE_OPTIONS: { value: DataSource; label: string }[] = [
 
 /** A day as the panel writes it, from the midnight CASCADA dates it by. */
 function dayOf(iso: string | null): string {
-  return iso ? iso.slice(0, 10) : '—'
+  return iso ? iso.slice(0, 10) : 'n/a'
 }
 
 /** What a historical window covers, in the words every surface uses for it. */
@@ -205,7 +205,7 @@ export function RebufferingModal({
               label="Time above"
               value={
                 channel.percent_time_above === null
-                  ? '—'
+                  ? 'n/a'
                   : `${channel.percent_time_above.toFixed(2)} %`
               }
             />
@@ -217,7 +217,7 @@ export function RebufferingModal({
               label="Week on week"
               value={
                 delta === null
-                  ? '—'
+                  ? 'n/a'
                   : `${delta > 0 ? '+' : ''}${delta.toFixed(3)}`
               }
               suffix="pp"
@@ -368,7 +368,7 @@ function HistoricalBody({
         />
         <MetricTile
           label="Provider"
-          value={<span className="text-body">{channel.provider_name || '—'}</span>}
+          value={<span className="text-body">{channel.provider_name || 'n/a'}</span>}
           note={renamed && `CASCADA name: ${channel.cascada_channel_name}`}
         />
         <MetricTile

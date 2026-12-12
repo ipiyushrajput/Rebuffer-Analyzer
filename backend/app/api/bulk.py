@@ -130,7 +130,7 @@ async def create_job(
     parent = JobHandle(
         id=uuid.uuid4().hex,
         type="bulk",
-        channel_name=f"Bulk — {len(valid)} channel(s)",
+        channel_name=f"Bulk: {len(valid)} channel(s)",
         urls={"playback_url": None, "origin_url": None, "cdn_url": None, "ssai_url": None},
         options=session_options,
     )

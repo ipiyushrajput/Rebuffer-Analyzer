@@ -17,6 +17,7 @@ const KIND_LABEL: Record<string, string> = {
   master: 'Master playlist parsed',
   playlist_state: 'Playlist state changed',
   proxy_fetch: 'Proxy fetch',
+  preview_delivery: 'Preview delivery',
 }
 
 const KIND_TONE: Record<string, string> = {
@@ -26,6 +27,7 @@ const KIND_TONE: Record<string, string> = {
   master: 'chip-blue',
   playlist_state: 'chip-violet',
   proxy_fetch: 'chip-neutral',
+  preview_delivery: 'chip-blue',
 }
 
 /*
@@ -54,6 +56,8 @@ function summarise(event: SessionEvent): string {
       return `${event.variant_id ?? ''} ${data.from} → ${data.to}`
     case 'proxy_fetch':
       return `${data.host} · HTTP ${data.status} · ${ms(data.ttfb_ms as number)}`
+    case 'preview_delivery':
+      return String(data.details ?? '')
     default:
       return JSON.stringify(data).slice(0, 160)
   }

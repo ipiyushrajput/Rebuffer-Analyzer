@@ -22,9 +22,12 @@
 #   200  signed in: served, and the user is passed on as X-StreamLens-User;
 #   401  no valid SMS login: a page is redirected to the SMS sign-in page the backend names in
 #        X-Login-URL; an API call or a WebSocket gets 401 JSON naming it;
-#   403  SMS could not be asked (auth_request accepts only 2xx, 401 and 403, so the backend's
-#        "cannot verify" travels as 403): 503, never let through, never a redirect loop.
-# A backend that does not answer at all reaches nginx as 500 and is answered the same way.
+#   403  with X-StreamLens-Denied: role, a signed-in SMS user without the role StreamLens
+#        requires (SMS getUserRoles, the `Settings` menu): a page shows "Access Denied" and
+#        returns to the SMS home page named in X-SMS-Home; an API call gets 403 JSON naming it;
+#   403  without it, SMS could not be asked (auth_request accepts only 2xx, 401 and 403, so the
+#        backend's "cannot verify" travels as 403): 503, never let through, never a loop.
+# A backend that does not answer at all reaches nginx as 500 and is answered as 503.
 
 # The login check. Only the visitor's cookies go; the request body never does.
 location = ${STREAMLENS_BASE_PATH}/_auth {
@@ -56,12 +59,29 @@ location @streamlens_refused {
     return 401 '{"detail":"Sign in to SMS to use StreamLens.","login_url":"$sl_login"}';
 }
 
-# SMS, or the backend, could not answer: nobody is let in and nobody is sent in a circle.
-location @streamlens_unverifiable {
+# An API call or a WebSocket refused with 403: a user without the role is told so and where
+# SMS's home page is; otherwise SMS, or the backend, could not answer and nobody is let in.
+location @streamlens_api_403 {
     default_type application/json;
-    add_header Retry-After 30 always;
     add_header Cache-Control "no-store" always;
+    if ($sl_denied = "role") {
+        # Its own add_header, so the Retry-After below stays on the 503 alone.
+        add_header Cache-Control "no-store" always;
+        return 403 '{"detail":"Access Denied: your SMS account does not have access to StreamLens.","access_denied":true,"home_url":"$sl_home"}';
+    }
+    add_header Retry-After 30 always;
     return 503 '{"detail":"The SMS login cannot be checked right now. Try again shortly."}';
+}
+
+# A page refused with 403: "Access Denied" and back to the SMS home page, or, when SMS could not
+# answer, a page that says so. Neither lets anyone in or sends anyone in a circle.
+location @streamlens_page_403 {
+    default_type text/html;
+    add_header Cache-Control "no-store" always;
+    if ($sl_denied = "role") {
+        return 403 '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Access Denied</title><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="5;url=$sl_home"><style>body{margin:0;font-family:Inter,Arial,sans-serif;background:#F4F5F9;color:#0B1020;display:flex;min-height:100vh;align-items:center;justify-content:center}main{background:#fff;border:1px solid #E6E8F0;border-radius:12px;padding:32px 40px;max-width:420px;text-align:center}h1{margin:0 0 8px;font-size:22px;color:#FF2D55}p{margin:0 0 16px;font-size:14px;color:#31384D}a{color:#1428A0;font-weight:600}</style></head><body><main><h1>Access Denied</h1><p>Your SMS account does not have access to StreamLens.</p><p>Returning to SMS in 5 seconds. <a href="$sl_home">Go now</a></p></main></body></html>';
+    }
+    return 503 '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>StreamLens</title><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"></head><body style="font-family:Inter,Arial,sans-serif;padding:40px;color:#0B1020"><h1 style="font-size:20px">The SMS login cannot be checked right now</h1><p>This page tries again in 30 seconds.</p></body></html>';
 }
 
 # Redirects carry a path only: behind a load balancer that terminates HTTPS, or a container
@@ -84,8 +104,10 @@ location = ${STREAMLENS_BASE_PATH}/health {
     auth_request ${STREAMLENS_BASE_PATH}/_auth;
     auth_request_set $sl_login $upstream_http_x_login_url;
     auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    auth_request_set $sl_denied $upstream_http_x_streamlens_denied;
+    auth_request_set $sl_home $upstream_http_x_sms_home;
     error_page 401 = @streamlens_refused;
-    error_page 403 500 = @streamlens_unverifiable;
+    error_page 403 500 = @streamlens_api_403;
     proxy_pass http://${STREAMLENS_BACKEND}/api/health;
     proxy_set_header X-StreamLens-User $sl_user;
     proxy_http_version 1.1;
@@ -99,8 +121,10 @@ location ${STREAMLENS_BASE_PATH}/api/ {
     auth_request ${STREAMLENS_BASE_PATH}/_auth;
     auth_request_set $sl_login $upstream_http_x_login_url;
     auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    auth_request_set $sl_denied $upstream_http_x_streamlens_denied;
+    auth_request_set $sl_home $upstream_http_x_sms_home;
     error_page 401 = @streamlens_refused;
-    error_page 403 500 = @streamlens_unverifiable;
+    error_page 403 500 = @streamlens_api_403;
     proxy_pass http://${STREAMLENS_BACKEND}/api/;
     proxy_set_header X-StreamLens-User $sl_user;
     proxy_http_version 1.1;
@@ -121,8 +145,10 @@ location ${STREAMLENS_BASE_PATH}/ws/ {
     auth_request ${STREAMLENS_BASE_PATH}/_auth;
     auth_request_set $sl_login $upstream_http_x_login_url;
     auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    auth_request_set $sl_denied $upstream_http_x_streamlens_denied;
+    auth_request_set $sl_home $upstream_http_x_sms_home;
     error_page 401 = @streamlens_refused;
-    error_page 403 500 = @streamlens_unverifiable;
+    error_page 403 500 = @streamlens_api_403;
     proxy_pass http://${STREAMLENS_BACKEND}/ws/;
     proxy_set_header X-StreamLens-User $sl_user;
     proxy_http_version 1.1;
@@ -142,8 +168,10 @@ location ${STREAMLENS_BASE_PATH}/ {
     auth_request ${STREAMLENS_BASE_PATH}/_auth;
     auth_request_set $sl_login $upstream_http_x_login_url;
     auth_request_set $sl_user $upstream_http_x_streamlens_user;
+    auth_request_set $sl_denied $upstream_http_x_streamlens_denied;
+    auth_request_set $sl_home $upstream_http_x_sms_home;
     error_page 401 = @streamlens_login;
-    error_page 403 500 = @streamlens_unverifiable;
+    error_page 403 500 = @streamlens_page_403;
     absolute_redirect off;
     root ${STREAMLENS_WEBROOT};
     index index.html;

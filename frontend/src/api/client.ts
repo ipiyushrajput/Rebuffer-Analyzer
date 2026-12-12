@@ -1,5 +1,7 @@
 /** REST client. Paths are relative so the app works behind nginx and behind the Vite proxy. */
 
+import type { LadderSync } from '../lib/ladderSync'
+import type { PreviewDelivery } from '../lib/previewLoader'
 import type { PlaylistSnapshotData, SegmentResultData } from '../ws/messages'
 
 // The path the app is served under (`/streamlens/` by default, from VITE_BASE_PATH), without
@@ -30,9 +32,58 @@ export function loginRedirect(status: number, detail: unknown): string | null {
   return url
 }
 
+/**
+ * A signed-in SMS user without the StreamLens role: the server answered 403 with
+ * `access_denied` and named the SMS home page. Only an http(s) URL is followed.
+ */
+export function accessDeniedHome(status: number, detail: unknown): string | null {
+  if (status !== 403 || typeof detail !== 'object' || detail === null) return null
+  const body = detail as { access_denied?: unknown; home_url?: unknown }
+  if (body.access_denied !== true) return null
+  const url = body.home_url
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null
+  return url
+}
+
+/** How long "Access Denied" stays on screen before the page returns to SMS. */
+export const ACCESS_DENIED_REDIRECT_MS = 4000
+
+/** Cover the page with "Access Denied", then go to the SMS home page. Shown once. */
+export function showAccessDenied(home: string): void {
+  if (typeof document === 'undefined' || document.getElementById('access-denied')) return
+  const cover = document.createElement('div')
+  cover.id = 'access-denied'
+  cover.setAttribute('role', 'alertdialog')
+  cover.setAttribute('aria-labelledby', 'access-denied-title')
+  cover.className = 'fixed inset-0 z-[100] flex items-center justify-center bg-surface-sunken/95 px-4'
+  const card = document.createElement('div')
+  card.className = 'max-w-sm rounded-xl border border-surface-line bg-white px-8 py-7 text-center'
+  const title = document.createElement('h1')
+  title.id = 'access-denied-title'
+  title.className = 'text-section text-pink-600'
+  title.textContent = 'Access Denied'
+  const text = document.createElement('p')
+  text.className = 'mt-2 text-small text-ink-soft'
+  text.textContent = 'Your SMS account does not have access to StreamLens. Returning to SMS.'
+  const link = document.createElement('a')
+  link.className = 'mt-4 inline-block text-small font-semibold text-brand-600'
+  link.href = home
+  link.textContent = 'Go to SMS now'
+  card.append(title, text, link)
+  cover.append(card)
+  document.body.append(cover)
+  window.setTimeout(() => window.location.assign(home), ACCESS_DENIED_REDIRECT_MS)
+}
+
 function redirectToLogin(status: number, detail: unknown): void {
+  if (typeof window === 'undefined') return
   const url = loginRedirect(status, detail)
-  if (url && typeof window !== 'undefined') window.location.assign(url)
+  if (url) {
+    window.location.assign(url)
+    return
+  }
+  const home = accessDeniedHome(status, detail)
+  if (home) showAccessDenied(home)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -141,7 +192,8 @@ export interface RealtimeSession extends JobSummary {
   ws_url: string
   player_url: string
   player_drm: PlayerDrm
-  player_metrics_note: string
+  /** Where the preview loads from (`app/preview.py`). */
+  preview: PreviewDelivery
 }
 
 /** The deployment's DRM configuration. Credentials are reported as set or not set, never read back. */
@@ -421,6 +473,32 @@ export interface CascadaErrorChannel {
   comparison: CascadaPoint[]
 }
 
+/** One channel's viewing time this week and last week (`app/cascada/viewership.py`). */
+export interface CascadaViewershipChannel {
+  metric: 'viewership'
+  source: DataSource
+  granularity: 'minute' | 'day'
+  /** The unit CASCADA stated for viewing time. */
+  unit: string
+  service_id: string
+  channel_name: string
+  country: string
+  average: number | null
+  previous_average: number | null
+  max: number | null
+  max_at: string | null
+  points_counted: number
+  points_missing: number
+  change: { verdict: '' | 'Dropped' | 'Constant' | 'Increased'; amount: number | null; percent: number | null; text: string }
+  constant_band_pct: number
+  truncated: boolean
+  fetched_at: string
+  cached: boolean
+  window: CascadaWindow
+  origin: CascadaPoint[]
+  comparison: CascadaPoint[]
+}
+
 export interface CascadaFailure {
   service_id: string
   channel_name: string
@@ -552,8 +630,17 @@ export interface RulePrecision {
   precision: number | null
 }
 
+/** Who is signed in, and the SMS home page the header's Home and Logout lead to. */
+export interface AuthMe {
+  user: string
+  login_required: boolean
+  home_url: string
+  logout_url: string
+}
+
 export const endpoints = {
   health: () => api.get<Record<string, unknown>>('/health'),
+  authMe: () => api.get<AuthMe>('/auth/me'),
 
   createRealtime: (body: unknown) => api.post<RealtimeSession>('/realtime/sessions', body),
 
@@ -566,9 +653,11 @@ export const endpoints = {
   stopRealtime: (id: string) => api.del<JobSummary>(`/realtime/sessions/${id}`),
   realtimeResult: (id: string) => api.get<Record<string, unknown>>(`/realtime/sessions/${id}/result`),
   realtimeManifests: (id: string) =>
-    api.get<{ manifests: { layer: string; variant: string; url: string; raw: string; at: string }[] }>(
-      `/realtime/sessions/${id}/manifests`,
-    ),
+    api.get<{
+      manifests: { layer: string; variant: string; url: string; raw: string; at: string }[]
+      /** The latest round's MSN / DSN agreement per layer (`sequence.ladder_sync`). */
+      sync?: LadderSync[]
+    }>(`/realtime/sessions/${id}/manifests`),
   realtimeSnapshot: (id: string, variant: string, at?: string) =>
     api.get<{
       variant: string
@@ -629,6 +718,21 @@ export const endpoints = {
     api.get<CascadaErrorChannel>(`/cascada/channel/errors?${cascadaChannelQuery(params)}`),
   cascadaErrorsReportUrl: (params: CascadaChannelQuery, fmt: 'csv' | 'xlsx') =>
     api.url(`/cascada/channel/errors/report.${fmt}?${cascadaChannelQuery(params)}`),
+
+  cascadaViewership: (
+    params: CascadaChannelQuery & { source: DataSource; refresh?: boolean },
+  ) =>
+    api.get<CascadaViewershipChannel>(
+      `/cascada/channel/viewership?${cascadaChannelQuery(params)}&source=${params.source}`,
+    ),
+  cascadaViewershipReportUrl: (
+    params: CascadaChannelQuery,
+    source: DataSource,
+    fmt: 'csv' | 'xlsx',
+  ) =>
+    api.url(
+      `/cascada/channel/viewership/report.${fmt}?${cascadaChannelQuery(params)}&source=${source}`,
+    ),
 
   startCascadaScan: (body: { country: string; concurrency?: number; source?: DataSource }) =>
     api.post<CascadaScan>('/cascada/scans', body),
@@ -785,6 +889,20 @@ export interface BatchItem {
   /** The report's Analysis Summary cell: each issue explained under the same number. */
   summary: string | null
   correlation: Record<string, unknown>
+  /** Viewing time this week and last, and last week's rebuffering (`app/batch/viewership.py`). */
+  viewership?: BatchViewership | null
+}
+
+export interface BatchViewership {
+  source?: DataSource
+  unit?: string
+  granularity?: 'minute' | 'day' | ''
+  current?: number | null
+  previous?: number | null
+  change?: { verdict: string; text: string }
+  previous_average_pct?: number | null
+  high_rr_last_week?: boolean | null
+  error?: string
 }
 
 export interface Batch {

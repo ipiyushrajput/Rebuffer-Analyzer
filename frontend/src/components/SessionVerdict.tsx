@@ -6,13 +6,13 @@
  * nothing else on a page competes with it.
  */
 
-import { duration, ratio } from '../lib/format'
+import { duration, ratio, verdictName } from '../lib/format'
 import type { VerdictData } from '../ws/messages'
 import { Card, cx } from './ui'
 
 const STATUS_TONE: Record<string, { chip: string; ground: string }> = {
-  'REBUFFERING — STREAM DEFECT': { chip: 'bg-white/20 text-white', ground: 'bg-spectrum-soft' },
-  'REBUFFERING RISK — STREAM DEFECT': {
+  'REBUFFERING: STREAM DEFECT': { chip: 'bg-white/20 text-white', ground: 'bg-spectrum-soft' },
+  'REBUFFERING RISK: STREAM DEFECT': {
     chip: 'bg-white/20 text-white',
     ground: 'bg-spectrum-soft',
   },
@@ -56,8 +56,9 @@ export function SessionVerdict({
     )
   }
 
-  const clean = verdict.status === 'NO STREAM-SIDE DEFECT'
-  const tone = STATUS_TONE[verdict.status] ?? STATUS_TONE['NO STREAM-SIDE DEFECT']
+  const status = verdictName(verdict.status) ?? ''
+  const clean = status === 'NO STREAM-SIDE DEFECT'
+  const tone = STATUS_TONE[status] ?? STATUS_TONE['NO STREAM-SIDE DEFECT']
   const measured = verdict.measured_rebuffer_ratio
   const overThreshold = measured != null && measured > threshold
 
@@ -71,7 +72,7 @@ export function SessionVerdict({
               tone.chip,
             )}
           >
-            {verdict.status}
+            {status}
           </span>
           {verdict.owner_label && (
             <span className="inline-flex items-center rounded-pill bg-white/15 px-2.5 py-1 text-label uppercase text-white ring-1 ring-inset ring-white/25">

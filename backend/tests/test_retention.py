@@ -80,7 +80,11 @@ async def _run(*, finished: dt.datetime, status: str = "COMPLETED", samples: int
         for index in range(samples):
             session.add(
                 SegmentSample(
-                    job_id=job_id, variant="v", ts=finished, uri=f"s{index}.ts", uri_hash=f"h{index}"
+                    job_id=job_id,
+                    variant="v",
+                    ts=finished,
+                    uri=f"s{index}.ts",
+                    uri_hash=f"h{index}",
                 )
             )
             session.add(PlayerSample(job_id=job_id, ts=finished, event="stall"))

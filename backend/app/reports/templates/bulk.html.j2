@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bulk analysis {{ job_id }} — StreamLens</title>
+<title>Bulk analysis {{ job_id }} | StreamLens</title>
 <style>
   :root { --ink:#0B1020; --muted:#667085; --line:#E6E8F0; --line-strong:#D4D8E6;
     --ground:#F4F5F9; --raised:#FAFBFD; --brand:#1428A0; --brand-soft:#EEF1FB;
@@ -47,7 +47,7 @@
 <header class="masthead">
   {% if logo_data_uri %}<img src="{{ logo_data_uri }}" alt="">{% endif %}
   <div>
-    <h1>Bulk analysis — {{ total }} channel(s)</h1>
+    <h1>Bulk analysis: {{ total }} channel(s)</h1>
     <p class="muted small">StreamLens {{ version }} · job {{ job_id }} ·
       {{ started_at }} to {{ ended_at }}</p>
   </div>
@@ -86,7 +86,7 @@
       <td class="mono">{{ loop.index }}</td>
       <td><strong>{{ row.channel_name }}</strong>{% if row.error %}<div class="small muted">{{ row.error }}</div>{% endif %}</td>
       <td>
-        {% if row.verdict_status and row.verdict_status.startswith('REBUFFERING —') %}
+        {% if row.verdict_status and row.verdict_status.replace(': ', ': ').startswith('REBUFFERING:') %}
           <span class="chip status-defect">{{ row.verdict_status }}</span>
         {% elif row.verdict_status and row.verdict_status.startswith('REBUFFERING RISK') %}
           <span class="chip status-risk">{{ row.verdict_status }}</span>
@@ -96,14 +96,14 @@
           <span class="chip">{{ row.status }}</span>
         {% endif %}
       </td>
-      <td class="small">{{ row.owner_label or '—' }}</td>
+      <td class="small">{{ row.owner_label or 'n/a' }}</td>
       <td class="risk {{ 'high' if (row.risk_score or 0) >= 70 else 'mid' if (row.risk_score or 0) >= 40 else 'low' }}">
-        {{ row.risk_score if row.risk_score is not none else '—' }}
+        {{ row.risk_score if row.risk_score is not none else 'n/a' }}
       </td>
-      <td class="mono">{{ '%.3f'|format(row.worst_ratio) if row.worst_ratio is not none else '—' }}</td>
-      <td class="mono">{{ row.incident_count if row.incident_count is not none else '—' }}</td>
-      <td class="small">{{ row.headline or '—' }}</td>
-      <td class="small">{% if row.report_path %}<a href="{{ row.report_path }}">Open</a>{% else %}—{% endif %}</td>
+      <td class="mono">{{ '%.3f'|format(row.worst_ratio) if row.worst_ratio is not none else 'n/a' }}</td>
+      <td class="mono">{{ row.incident_count if row.incident_count is not none else 'n/a' }}</td>
+      <td class="small">{{ row.headline or 'n/a' }}</td>
+      <td class="small">{% if row.report_path %}<a href="{{ row.report_path }}">Open</a>{% else %}n/a{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>

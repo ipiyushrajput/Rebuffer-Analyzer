@@ -228,6 +228,79 @@ def _check_dsn(
     return findings
 
 
+@dataclass(slots=True)
+class CounterSync:
+    """One counter (MSN or DSN) across a ladder in one round, as the page shows it.
+
+    `reference` is the value most renditions carry (the lowest of a tie), `delta` each
+    rendition's signed distance from it, and `deviating` the renditions to mark: those at or
+    past the tolerance from the reference — or, when the spread is past it but no single
+    rendition is that far from the reference, the ones farthest from it.
+    """
+
+    by_variant: dict[str, int]
+    reference: int | None
+    spread: int
+    tolerance: int
+    out_of_sync: bool
+    delta: dict[str, int]
+    deviating: list[str]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "by_variant": self.by_variant,
+            "reference": self.reference,
+            "spread": self.spread,
+            "tolerance": self.tolerance,
+            "out_of_sync": self.out_of_sync,
+            "delta": self.delta,
+            "deviating": self.deviating,
+        }
+
+
+def _counter_sync(values: dict[str, int], tolerance: int, *, inclusive: bool) -> CounterSync:
+    if len(values) < 2:
+        return CounterSync(dict(values), None, 0, tolerance, False, {}, [])
+    counts: dict[int, int] = {}
+    for value in values.values():
+        counts[value] = counts.get(value, 0) + 1
+    reference = min(counts, key=lambda value: (-counts[value], value))
+    spread = max(values.values()) - min(values.values())
+    out = spread >= tolerance if inclusive else spread > tolerance
+    delta = {variant: value - reference for variant, value in values.items()}
+
+    def past(distance: int) -> bool:
+        return distance >= tolerance if inclusive else distance > tolerance
+
+    deviating = sorted(v for v, d in delta.items() if past(abs(d)))
+    if out and not deviating:
+        farthest = max(abs(d) for d in delta.values())
+        deviating = sorted(v for v, d in delta.items() if abs(d) == farthest)
+    return CounterSync(
+        dict(values), reference, spread, tolerance, out, delta, deviating if out else []
+    )
+
+
+def ladder_sync(snapshots: list[VariantSnapshot], thresholds: Thresholds) -> dict[str, CounterSync]:
+    """Whether one round's renditions agree on their MSN and DSN — the numbers SEQ-008 and
+    SEQ-009 judge, so the page and the findings can never disagree.
+
+    MSN is the live edge (the last segment's number) of the video renditions, or of every
+    rendition when there is no video, exactly as SEQ-008 compares it: renditions with windows
+    of different lengths agree at the live edge. DSN is `EXT-X-DISCONTINUITY-SEQUENCE` of
+    every rendition, as SEQ-009 compares it.
+    """
+    video = [s for s in snapshots if s.kind == "video"]
+    msns = {s.variant: s.playlist.last_msn for s in video} or {
+        s.variant: s.playlist.last_msn for s in snapshots
+    }
+    dsns = {s.variant: s.playlist.discontinuity_sequence for s in snapshots}
+    return {
+        "msn": _counter_sync(msns, thresholds.cross_variant_msn_error_spread, inclusive=True),
+        "dsn": _counter_sync(dsns, thresholds.cross_variant_dsn_tolerance, inclusive=False),
+    }
+
+
 def check_cross_variant(
     snapshots: list[VariantSnapshot],
     *,
@@ -242,12 +315,11 @@ def check_cross_variant(
     if len(snapshots) < 2:
         return findings
 
-    msns = {s.variant: s.playlist.last_msn for s in video} or {
-        s.variant: s.playlist.last_msn for s in snapshots
-    }
+    msn_sync = ladder_sync(snapshots, thresholds)["msn"]
+    msns = msn_sync.by_variant
     if len(msns) >= 2:
-        spread = max(msns.values()) - min(msns.values())
-        if spread >= thresholds.cross_variant_msn_error_spread:
+        spread = msn_sync.spread
+        if msn_sync.out_of_sync:
             leader = max(msns, key=lambda k: msns[k])
             laggard = min(msns, key=lambda k: msns[k])
             findings.append(

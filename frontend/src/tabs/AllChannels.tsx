@@ -165,7 +165,7 @@ export function AllChannelsTab({ onAnalyse }: Props) {
               >
                 {(countries.data?.countries ?? []).map((country) => (
                   <option key={country.code} value={country.code}>
-                    {country.code} – {country.name}
+                    {country.code} · {country.name}
                   </option>
                 ))}
               </select>
@@ -431,7 +431,7 @@ export function DrmBadge({ channel }: { channel: Pick<CatalogueChannel, 'drm' | 
   if (channel.drm === null) {
     return (
       <span className="text-small text-ink-faint" title="This catalogue does not report DRM">
-        —
+        n/a
       </span>
     )
   }

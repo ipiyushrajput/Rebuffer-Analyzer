@@ -38,7 +38,7 @@ const LAYER_TEXT: Record<string, string> = {
 export function escalationText(finding: FindingData, members: FindingData[] = [finding]): string {
   const renditions = members.map((item) => item.variant).filter(Boolean)
   return [
-    `Rule: ${finding.rule_id} — ${finding.title}`,
+    `Rule: ${finding.rule_id}, ${finding.title}`,
     `Severity: ${finding.severity}`,
     `Layer: ${LAYER_TEXT[finding.stream_layer] ?? finding.stream_layer}`,
     members.length > 1
@@ -117,7 +117,7 @@ function DecisionRow({ label, children }: { label: string; children: React.React
 
 /** Evidence dictionaries are flat; nested values are shown as their JSON so nothing is lost. */
 function evidenceValue(value: unknown): string {
-  if (value === null || value === undefined) return '—'
+  if (value === null || value === undefined) return 'n/a'
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
 }
@@ -186,7 +186,7 @@ export function FindingInvestigation({
             <p className="mt-1.5 max-w-3xl break-words text-body text-ink-soft">{finding.detail}</p>
             {members.length > 1 && (
               <p className="mt-2 text-small text-ink-muted">
-                Seen on {members.length} renditions — each opens with its own evidence and manifest.
+                Seen on {members.length} renditions. Each opens with its own evidence and manifest.
               </p>
             )}
           </div>
@@ -311,7 +311,7 @@ export function FindingInvestigation({
                         >
                           <td className="font-mono text-micro text-ink-faint">{index + 1}</td>
                           <td className="whitespace-nowrap font-mono text-micro text-ink-soft">
-                            {poll?.seq != null ? `#${poll.seq}` : '—'}
+                            {poll?.seq != null ? `#${poll.seq}` : 'n/a'}
                             {poll?.at && (
                               <span className="block text-ink-faint" title={utcTitle(poll.at)}>
                                 {localDateTime(poll.at)}
@@ -330,7 +330,7 @@ export function FindingInvestigation({
                                 text={() => curlCommand(requestUrlOf(record)!, userAgent)}
                               />
                             ) : (
-                              <span className="text-micro text-ink-faint">—</span>
+                              <span className="text-micro text-ink-faint">n/a</span>
                             )}
                           </td>
                           {evidenceKeys.map((key) => {
@@ -353,7 +353,7 @@ export function FindingInvestigation({
                 </table>
               </div>
             ) : (
-              <EmptyState title="Structural condition — no per-request sample" />
+              <EmptyState title="Structural condition, no per-request sample" />
             )}
           </Card>
 

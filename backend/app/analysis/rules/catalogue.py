@@ -1978,10 +1978,13 @@ ADS_NO_DISCONTINUITY = _r(
     "ads",
     C,
     Owner.SSAI,
-    "Ad boundary carries no discontinuity tag on every rung",
-    "The splice changes the encoding without EXT-X-DISCONTINUITY on each rung, so the player "
-    "decodes new media with the previous configuration.",
-    "Emit EXT-X-DISCONTINUITY at every ad in and ad out on every rung.",
+    "Ad splice changes the segment source without a discontinuity tag",
+    "At an EXT-X-CUE-OUT or EXT-X-CUE-IN the segments switch to another host or directory, "
+    "spliced media from another encode, and EXT-X-DISCONTINUITY is absent, so the player "
+    "decodes the new media with the previous timestamps and configuration. Cue tags around "
+    "segments of the same encode are markers only and need no discontinuity.",
+    "Emit EXT-X-DISCONTINUITY before the first segment of every spliced creative and before "
+    "the first content segment after it, on every rung.",
     DIRECT,
     "Past TV Plus investigation",
 )
@@ -2003,8 +2006,9 @@ ADS_DURATION_MISMATCH = _r(
     E,
     Owner.SSAI,
     "Delivered ad break duration differs from the declared duration",
-    "The segments spliced into the break sum to a different duration than the cue declares, so "
-    "the timeline shifts by the difference at every break.",
+    "The EXTINF of every segment from the EXT-X-CUE-OUT to the EXT-X-CUE-IN, followed across "
+    "every poll of the break, sums to a different duration than the cue declares, so the "
+    "timeline shifts by the difference at every break.",
     "Deliver ad content matching the declared break duration.",
     DIRECT,
 )
@@ -2061,8 +2065,9 @@ ADS_CUE_UNBALANCED = _r(
     E,
     Owner.SSAI,
     "EXT-X-CUE-OUT has no matching EXT-X-CUE-IN",
-    "A break opened and did not close inside the window, so the player stays in ad state past "
-    "the end of the break.",
+    "A break has run past its declared duration plus one target duration, counted across every "
+    "poll since its EXT-X-CUE-OUT, without an EXT-X-CUE-IN, so the player stays in ad state "
+    "past the end of the break.",
     "Emit EXT-X-CUE-IN at the end of every break.",
     DIRECT,
 )
@@ -2072,8 +2077,8 @@ ADS_OK = _r(
     P,
     Owner.SSAI,
     "Ad breaks are signalled consistently",
-    "Every break opened and closed with matching cues, carried a discontinuity on every rung, "
-    "and delivered its declared duration.",
+    "The break opened and closed with matching cues, followed across every poll, and delivered "
+    "its declared duration.",
     "No action.",
     NONE,
 )

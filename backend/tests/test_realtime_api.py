@@ -107,8 +107,11 @@ def test_a_realtime_session_starts_streams_and_stops(origin: FixtureServer) -> N
         body = created.json()
         session_id = body["id"]
         assert body["ws_url"] == f"/ws/realtime/{session_id}"
-        assert body["player_url"].startswith("/api/proxy?u=")
-        assert "analyzer host" in body["player_metrics_note"]
+        # The fixture answers browsers (Access-Control-Allow-Origin: *), so the preview plays
+        # it directly and nothing it plays crosses the load balancer.
+        assert body["preview"]["delivery"] == "direct"
+        assert body["player_url"] == url
+        assert body["preview"]["proxy_template"] == f"/api/proxy?u={{url}}&session={session_id}"
 
         with client.websocket_connect(f"/ws/realtime/{session_id}") as socket:
             kinds = set()

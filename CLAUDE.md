@@ -63,6 +63,17 @@ the machine's own configuration back over the package's, because nginx.org's `ng
 frontend on any other nginx and rebuilds a venv older than 3.12. The Docker images, CI,
 `pyproject.toml` and the Windows scripts state the same versions.
 
+**The database is ready before the backend starts.** `install.sh` runs
+`python -m app.cli create-database` (`session.prepare_database()`: `CREATE DATABASE IF NOT
+EXISTS` for `DB_NAME` and nothing else on the server, sharing the one statement with the
+backend's own `ensure_database()`), then `alembic upgrade head`, then starts the service, and
+stops when either step fails. A backend started on a database the migrations did not build
+fills it with `create_all` and no `alembic_version`, and every later migration then fails on
+the first table — STG's first install did exactly that. A `DB_NAME` holding tables but no
+`alembic_version` is refused with the tables named: another application's database, or one
+built outside the migrations. The MySQL server is shared, so `DB_NAME` is StreamLens's alone;
+`DB_TABLE_PREFIX` is not a substitute, since the migrations create the unprefixed names.
+
 `install.sh` never replaces `/opt/rba/backend/.env`, installs Chromium into `/opt/rba/browsers`
 (the unit sets `PLAYWRIGHT_BROWSERS_PATH`; `ProtectHome` hides root's cache), builds the
 frontend for `/streamlens/` without an API base so it calls `/streamlens/api` on its own origin, and stops when `nginx -t`
@@ -152,6 +163,29 @@ frontend/src/
   rounds. Per-rendition transitions allow what the time between polls explains: SEQ-007 the
   discontinuities that rolled off, SEQ-003 the advance `elapsed / target duration` accounts for,
   and a segment is matched by `uri_path` because CDNs re-sign the query on every response.
+  The Realtime "MSN = out of sync (n)" / "DSN = out of sync (n)" badge, the banner above Child
+  playlists and the pink `#EXT-X-MEDIA-SEQUENCE` / `#EXT-X-DISCONTINUITY-SEQUENCE` line are
+  that same measurement, never a second comparison: `sequence.ladder_sync()` (live-edge MSN of
+  the video rungs, `EXT-X-DISCONTINUITY-SEQUENCE` of every rendition, the most common value as
+  the reference) is what SEQ-008 judges, the engine keeps each layer's latest round on
+  `LayerContext.ladder_sync`, `/manifests` returns it, and the page marks a rung only once the
+  spread has held for `cross_variant_confirm_rounds` — the thresholds are Settings', MSN ≥
+  `cross_variant_msn_error_spread`, DSN > `cross_variant_dsn_tolerance`.
+- **An ad break is followed from CUE-OUT to CUE-IN across polls, never judged one window at a
+  time.** A 120 s break outlasts a five-segment window, so `app/analysis/ad_breaks.py`
+  (`AdBreakTracker`, one per rendition on `LayerContext.ad_breaks`) keeps every segment seen by
+  media sequence number and walks each once. `#EXT-X-CUE-OUT-CONT` is its own tag
+  (`Segment.cue_out_cont`) and never opens a break; it once matched `startswith("#EXT-X-CUE-OUT")`
+  and every window of CONT lines read as a new break. ADS-005 is judged only when the CUE-OUT and
+  every segment to the CUE-IN were seen (the CUE-IN segment is content and not counted); a break
+  the run joined mid-way is measured from its CONT's `ElapsedTime` for ADS-010 and never judged
+  for duration. ADS-003 fires only where the segment source (host, or directory with numbers
+  generalised) changes at a cue without EXT-X-DISCONTINUITY: cue tags around one encode are
+  markers and need none, and a timestamp jump without one is SEG-008 / SEG-010. ADS-007 / 008 / 009
+  compare in-band SCTE-35 with every ad marker (CUE-*, SCTE-35 DATERANGE, EXT-OATCLS-SCTE35,
+  EXT-X-SCTE35, EXT-X-SPLICEPOINT-SCTE35) within `ad_cue_match_segments`, and only once every
+  segment in the span was listed (007) or sampled and read (008). The tolerance is
+  `ad_break_duration_tolerance_s`.
 - **A rule judges the stream, not the sampler.** Anything sampled independently per rendition —
   every Nth segment, a trimmed index, a decrypt that failed, the end of the run — is excluded
   from a comparison rather than counted as absent: VID-007 compares MSNs every rung sampled,
@@ -202,6 +236,21 @@ frontend/src/
   reaching the backend directly (exempt: the check itself, `/api/health*`, `/api/metrics`), and
   a WebSocket from another origin is refused. The rail's health poll runs once an hour
   (`HEALTH_POLL_MS`) and on focus.
+- **A valid SMS login is not enough: StreamLens is for SMS users holding the `Settings` menu.**
+  After `isAuthenticated` passes, `app/auth.py::_ask_roles` asks `GET /sms/v1/roles/getUserRoles`
+  with the same token and headers and lets the user in only when `Result.headers[].headerName`
+  lists `RBA_SMS_REQUIRED_HEADER` (default `Settings`; a service named Settings under another
+  header is not it). Without it the verdict is `FORBIDDEN`: remembered like a refusal (a
+  minute, so a role granted in SMS takes effect), answered by `/api/auth/verify` as 403 with
+  `X-StreamLens-Denied: role` and `X-SMS-Home`, which the nginx template reads
+  (`auth_request_set $sl_denied` / `$sl_home`) to tell it from "SMS cannot answer" (403 without
+  them, shown as 503): a page gets an "Access Denied" page that returns to the SMS home after
+  five seconds, an API call 403 JSON with `access_denied` / `home_url`, which `src/api/client.ts`
+  covers with the same message before leaving. A role lookup that cannot answer lets nobody in
+  and is never remembered. The SMS home is `settings.home_url` (`RBA_SMS_HOME_PATH`,
+  `/portalOptions`, on the environment's SMS origin). `PageHeader` carries `UserMenu` at the top
+  right of every page: Home and the profile (knox ID on hover, Logout), both to that home, from
+  `GET /api/auth/me`.
 - **StreamLens lives under `/streamlens/`, never at `/`.** The frontend machine serves other
   things, so the UI, the API and the WebSockets are `/streamlens/`, `/streamlens/api/…` and
   `/streamlens/ws/…`, plus `/streamlens/health` (the backend's health) and
@@ -300,9 +349,24 @@ frontend/src/
   answered 202 with `Retry-After` — `DownloadLink` asks `?check=true` and waits before
   downloading. The archive writer yields to the event loop every 50 polls so the login check
   keeps answering while it compresses. Load on the ALB is kept down by design: polling only
-  while work runs (`LIVE_POLL_MS`, 10 s), health once an hour, and the preview player capped to
-  its own size with a short buffer, since every byte it plays crosses the ALB through
-  `/api/proxy`.
+  while work runs (`LIVE_POLL_MS`, 10 s), health once an hour, and the preview player playing
+  straight from the CDN (below), capped to its own size with a short buffer.
+- **The preview plays straight from the CDN; `/api/proxy` is its fallback, never its path.**
+  Only the Realtime preview ever used the proxy — the analysis fetches the stream from the
+  backend and never crosses the ALB — and every byte it carries crosses SMS's ALB. At session
+  start `app/preview.py` asks the master, the first rendition and its first segment as a
+  browser on this deployment would (`Origin: site_origin`, every redirect hop must allow it,
+  no `http://` media on an `https://` page) and returns `preview` with the session:
+  `delivery`, the reason, and the `host:port`s that refused. `lib/previewLoader.ts` wraps
+  hls.js's loader: a refused host goes through the proxy from its first request, any other
+  host that answers a browser 0/401/403 is retried through the proxy and stays there for the
+  session (never a 404, which is the stream's own answer), a child of a proxied playlist is
+  still tried directly, and each switch is a `delivery_fallback` player event the engine turns
+  into a `preview_delivery` feed event. `preview_delivery` (Settings → Preferences, else
+  `RBA_PREVIEW_DELIVERY`) is `direct-first`, `direct-only` (the proxy is never used; the
+  reason replaces the picture) or `proxy` (the old behaviour). No chart depends on it: the
+  three player charts come from hls.js in the browser wherever the bytes came from, and
+  `PLAYER_METRICS_NOTE` says "This browser".
 - **A run's files are downloaded from the Reports tab, through this server, and nowhere else.**
   **No download address ends in a file extension.** SMS's shared load balancer answers every
   path ending in `.zip` itself with 503, so the page asks `GET /api/jobs/{id}/files/<kind>`
@@ -417,6 +481,24 @@ frontend/src/
   Rule identifiers are scrubbed from both, the rules in `report_excluded_rules` (batch
   settings, default MED-004 / MED-014 / MED-016) are left out, and nothing about spikes,
   aging or correlation enters them. The correlation stays on the item and in its own sheet.
+- **Viewership is CASCADA's third metric and never decides a verdict.** Realtime is the same
+  GET with `target_metrics[]=view_time_in_sec`, answered under `viewing_time` in seconds and
+  restated in hours (`viewership.in_hours`, a stored window included), so both sources read in
+  hours and 11,535,334 s is 3,204 h, "3K"; historical is the daily POST with `target_metrics: ["viewing_time"]`
+  over fourteen complete days, split into this week and last week (`app/cascada/viewership.py`,
+  hours per day). Windows live in `cascada_viewership_samples`. `viewership.change()` reads
+  within ±`viewership_constant_band_pct` (10) as "Constant", else "Dropped|Increased <compact>
+  (<pct>%)"; `compact()` rounds down to K/M/B and the page's `lib/viewership.ts` uses the same
+  rule. A batch measures viewership and "High RR last week?" for the channels above threshold
+  after selection (`app/batch/viewership.py`, `batch_items.viewership`): realtime from the
+  comparison week the scan already holds, historical by one more POST for the previous seven
+  days. The four columns sit right after Avg Rebuffering Ratio. A failure is recorded on the
+  item and never fails the batch.
+- **No dashes as punctuation on screen or in a report.** An empty value reads `n/a` (or stays
+  blank in a spreadsheet cell), a title separates with `:` or `|`, and verdict names are
+  `REBUFFERING: STREAM DEFECT` / `REBUFFERING RISK: STREAM DEFECT`; `verdictName()` and
+  `_verdict_tone` still read the older dashed spelling. Help text under a form field uses
+  `.field-hint` (11px), smaller than the value it explains, and stays to one short line.
 - **A batch calls the engines, it does not reimplement them.** `app/batch/` composes what
   already exists: `app.cascada.service` for the country listing, the scan and the averaging,
   `app.analysis` through `job_manager.submit()` for every analysis and aging run. A second

@@ -337,6 +337,21 @@ the token.
   from the backend machine:
   `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<sms-host>/sms/v1/auth/isAuthenticated`
   (403 without a cookie means it is reachable).
+- **Only users with the SMS `Settings` menu may use StreamLens.** After a login passes, the
+  backend asks `GET /sms/v1/roles/getUserRoles` with the same token and headers, and lets the
+  user in only when `Result.headers[].headerName` lists `Settings` (`RBA_SMS_REQUIRED_HEADER`;
+  empty lets every SMS user in). A user without it sees **Access Denied** and is returned to the
+  SMS home page, `RBA_SMS_HOME_PATH` (`/portalOptions`) on the environment's SMS origin, after
+  five seconds; an API call gets 403 JSON with `access_denied` and `home_url`. The verify
+  endpoint answers nginx 403 with `X-StreamLens-Denied: role` and `X-SMS-Home`, which tells
+  "denied" apart from "SMS cannot answer" (403 without them, shown as 503). A denial is
+  remembered for `RBA_SMS_AUTH_REFUSED_CACHE_S` (a minute), so a role granted in SMS takes effect
+  within it; a granted role is trusted with the login, until the token expires. A role service
+  that cannot answer lets nobody in. Denials are logged as `SMS login refused: the SMS user holds
+  no 'Settings' role`.
+- **Home and Logout.** Every page has two round buttons at the top right: Home (the SMS home
+  page) and the profile, which shows the knox ID on hover and offers Logout, to the SMS home
+  page (`GET /api/auth/me` names both).
 - `/streamlens/healthz` is the only open path, for the load balancer.
 - No SMS secret is configured: the check uses the visitor's own cookie. The token is never
   logged or stored; the backend keeps only its SHA-256 while it is valid.
@@ -568,29 +583,37 @@ DB_NAME=rba
 
 ### 2. Give the account the right grants
 
-RBA creates its own database and tables on first start, and never touches another
-application's tables:
+**Before the first `install.sh`.** The installer creates the database named in `DB_NAME`
+— that one name, with `CREATE DATABASE IF NOT EXISTS`, and nothing else on the server — then
+applies the migrations, and only then starts the backend. If either step fails it stops and
+says why; it never starts the backend on a database the migrations did not build. It also
+refuses a `DB_NAME` that already holds tables but no `alembic_version`, naming them: that is
+another application's database, or one built outside the migrations.
+
+When the account may not create databases (a shared MySQL server usually), have the DBA run
+this once before `install.sh`, with the `DB_NAME` and `DB_USER` from `backend/.env`. The grant
+covers that one database and nothing else on the server:
 
 ```sql
-CREATE USER 'rba'@'%' IDENTIFIED BY '…';
-CREATE DATABASE rba CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS rba CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'rba'@'%' IDENTIFIED BY '<password>';
 GRANT ALL PRIVILEGES ON rba.* TO 'rba'@'%';
-FLUSH PRIVILEGES;
 ```
 
-If the account **cannot create databases**, point `DB_NAME` at a database it already has and
-set a prefix instead. Every RBA table is then created inside that database under the prefix,
-and nothing else in it is touched:
+Check it from the backend machine: `mysql -h <DB_HOST> -u rba -p -e "SHOW DATABASES"` lists
+`rba`. The same check the installer makes: `cd /opt/rba/backend && sudo runuser -u rba --
+.venv/bin/python -m app.cli create-database`.
 
-```
-DB_NAME=existing_db
-DB_TABLE_PREFIX=rba_
-```
+`DB_NAME` must be a database nothing else uses: StreamLens's table names (`jobs`, `settings`,
+`channels`, …) are generic. `DB_TABLE_PREFIX` is not for a shared database — the migrations
+create the unprefixed names — so on a shared server the answer is a database of its own, as
+above.
 
 ### 3. Create the schema
 
-The backend creates its tables on first start. On a database you intend to keep, run the
-migrations instead so later upgrades apply cleanly:
+`deploy/install.sh` applies the migrations itself. By hand, on a database you intend to keep,
+run them before the backend's first start, so the tables carry Alembic's record and later
+upgrades apply cleanly:
 
 ```bash
 cd backend && .venv/bin/alembic upgrade head      # Windows: .venv\Scripts\alembic upgrade head
@@ -823,6 +846,23 @@ stops with "rejects the existing configuration", the error above it names the li
 configuration from before the switch is in the `/var/backups/nginx-<date>.tar.gz` it names
 (`sudo tar -xzf <file> -C /etc` restores it). A module that Ubuntu shipped and nginx.org does
 not (`geoip2`, for one) is the usual cause.
+
+**`Unknown database 'rba'`, then `Table 'bulk_items' already exists`.** A build from before
+the database step: the migration found no database, the installer carried on and started the
+backend, the backend created the database and every table itself (without Alembic's
+`alembic_version`), and the next migration then failed on the first table. The current
+installer creates the database before migrating and stops instead of carrying on; on such a
+database it stops with "holds N table(s) … but no `alembic_version`". For a new database with
+nothing to keep:
+
+```bash
+sudo systemctl stop rba-backend
+mysql -h <DB_HOST> -u <DB_USER> -p -e "DROP DATABASE rba;"    # the DB_NAME in .env, only that one
+sudo deploy/install.sh                                         # creates it, migrates, starts
+```
+
+To keep what is in it, mark it as current instead: `cd /opt/rba/backend && sudo runuser -u rba
+-- .venv/bin/alembic stamp head`, then `sudo systemctl restart rba-backend`.
 
 **`Python 3.12 or newer is not installed`.** Ubuntu 22.04's `python3` is 3.10. Run
 `sudo deploy/prereqs-ubuntu.sh`, which adds 3.12 from the deadsnakes PPA; the installer

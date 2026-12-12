@@ -3,7 +3,14 @@
 The column order is fixed by the specification and nothing may reorder it:
 
     Channel Name | Service ID | Country | Avg Rebuffering Ratio (<window>) |
-    Week [start date - end date] | Issues | Analysis Summary
+    High RR Last week? | Avg Viewership (current week) | Avg Viewership (last week) |
+    Viewership drops | Week [start date - end date] | Issues | Analysis Summary
+
+The four viewership columns (`app/batch/viewership.py`) say whether the audience moved with the
+rebuffering: the average viewing time this week and last week, how it moved ("Constant" within
+`viewership_constant_band_pct`, else "Dropped" or "Increased" with the amount and percentage),
+and whether last week's rebuffering was already above the threshold, which makes last week an
+unfair baseline.
 
 `Issues` lists each ERROR and CRITICAL defect on its own line, and `Analysis Summary` explains
 each one under the same number (`app/batch/summary.py`). The report goes to the content
@@ -77,6 +84,10 @@ def headings(
         "Service ID",
         "Country",
         f"Avg Rebuffering Ratio ({label})",
+        "High RR Last week?",
+        "Avg Viewership (current week)",
+        "Avg Viewership (last week)",
+        "Viewership drops",
         "Week [start date - end date]",
         "Issues",
         "Analysis Summary",
@@ -114,6 +125,37 @@ def _pct(value: float | None) -> str:
     return "" if value is None else f"{value:.4f}"
 
 
+def _yes_no(value: Any) -> str:
+    if value is None:
+        return "Not measured"
+    return "Yes" if value else "No"
+
+
+def _viewership_cells(values: dict[str, Any]) -> list[str]:
+    """High RR Last week? | Avg Viewership (current) | Avg Viewership (last) | Viewership drops."""
+    from app.cascada.viewership import compact
+
+    if not values:
+        return ["", "", "", ""]
+    unit = values.get("unit") or ""
+    per = "day" if values.get("granularity") == "day" else "min"
+
+    def amount(value: Any) -> str:
+        if value is None:
+            return "Not measured"
+        return f"{compact(float(value))} {unit}/{per}".strip() if unit else compact(float(value))
+
+    moved = (values.get("change") or {}).get("text") or (
+        "Not measured" if values.get("error") else ""
+    )
+    return [
+        _yes_no(values.get("high_rr_last_week")),
+        amount(values.get("current")),
+        amount(values.get("previous")),
+        moved,
+    ]
+
+
 def _window_days(batch: dict[str, Any]) -> float:
     if not batch.get("window_from") or not batch.get("window_to"):
         return float((batch.get("settings") or {}).get("window_days", 7))
@@ -133,6 +175,7 @@ def _rows(batch: dict[str, Any]) -> list[list[Any]]:
             item["service_id"],
             item["country"],
             _pct(item.get("average_pct")),
+            *_viewership_cells(item.get("viewership") or {}),
             dates,
             item.get("issues") or "",
             item.get("summary") or "",

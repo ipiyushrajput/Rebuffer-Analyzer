@@ -53,7 +53,7 @@ async def test_a_cdn_pack_holds_only_the_cdn_issue_its_playlists_and_a_curl(
             names = pack.namelist()
             escalation = pack.read("ESCALATION.txt").decode()
             assert escalation.startswith("Subject: ")
-            assert escalation.count("HTTP-005 —") == 1, "one issue, however many renditions"
+            assert escalation.count("HTTP-005:") == 1, "one issue, however many renditions"
             findings = json.loads(pack.read("findings.json"))
             assert {f["rule_id"] for f in findings} >= {"HTTP-005"}
             assert all(f["severity"] not in ("PASS", "INFO") for f in findings)

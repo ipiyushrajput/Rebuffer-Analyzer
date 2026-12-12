@@ -72,6 +72,17 @@ ERRORS = Metric(
 )
 
 
+# Asked for as `view_time_in_sec`, answered as `viewing_time`: the time spent watching the
+# channel in the minute, summed over every device. The unit is whatever the response states.
+VIEWERSHIP = Metric(
+    id="viewership",
+    label="viewership",
+    request_key="view_time_in_sec",
+    response_keys=("viewing_time", "view_time_in_sec"),
+    unit="seconds",
+)
+
+
 class CascadaParseError(ValueError):
     """The response did not carry the series the call asked for."""
 

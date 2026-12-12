@@ -212,7 +212,7 @@ async def build_pack(job_id: str, owner: str) -> bytes | None:
             "README.txt",
             "\n".join(
                 [
-                    f"{TOOL_NAME} escalation pack — {wanted.label}",
+                    f"{TOOL_NAME} escalation pack: {wanted.label}",
                     "",
                     f"Channel     : {channel}",
                     f"Job         : {job_id}",

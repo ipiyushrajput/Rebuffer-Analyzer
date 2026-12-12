@@ -103,7 +103,9 @@ def _severity_overrides() -> list[dict[str, str]]:
 
 
 def _verdict_tone(status: str) -> str:
-    if status.startswith("REBUFFERING —"):
+    # Runs filed before the verdict names lost their dash still carry it.
+    status = status.replace(" — ", ": ")
+    if status.startswith("REBUFFERING:"):
         return "critical"
     if status.startswith("REBUFFERING RISK"):
         return "warn"
@@ -145,7 +147,7 @@ def _chart_specs(result: AnalysisResult) -> list[dict[str, Any]]:
         ]
         charts.append(
             {
-                "title": f"Virtual Player Buffer — {vpb_result.variant}",
+                "title": f"Virtual Player Buffer: {vpb_result.variant}",
                 "note": (
                     f"Rebuffering ratio {vpb_result.rebuffer_ratio:.3f}; "
                     f"{len(vpb_result.counted_stalls)} stall(s). Shaded bands are stalls."

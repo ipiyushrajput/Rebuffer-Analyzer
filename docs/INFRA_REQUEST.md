@@ -46,6 +46,12 @@ Browser ──HTTPS 443 / HTTP 8080──▶ Frontend machine (nginx) ──TCP 
   balancer) needs an idle timeout of at least 1 hour and must pass the WebSocket `Upgrade`
   header.
 - On one machine, rule 2 is not needed: nginx reaches the backend on `127.0.0.1:8010`.
+- **The preview player in users' browsers loads the channel's CDN directly** (Settings →
+  Preferences → Preview delivery, `direct-first` by default), so it does not cross the load
+  balancer. Users' browsers therefore need HTTPS to the channel CDNs and ad servers, as any
+  viewer of the Samsung TV Plus website has. Where that is blocked, the preview falls back
+  through StreamLens per host, or set the preference to `proxy`. The analysis itself always
+  runs from the backend machine (rule 4).
 
 ### Paths on the frontend machine (what users and load balancers call)
 

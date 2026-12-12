@@ -18,9 +18,16 @@ interface Props {
   url?: string
   at?: string
   highlight?: (line: string) => boolean
+  /**
+   * A line that is wrong rather than merely notable — an MSN or DSN out of sync with the rest
+   * of the ladder. Returns the label shown beside it, or null. Drawn in pink, with its words.
+   */
+  alert?: (line: string) => string | null
+  /** A short marker beside the title, e.g. the rendition's MSN difference from the ladder. */
+  badge?: string | null
 }
 
-export function ManifestViewer({ title, raw, url, at, highlight }: Props) {
+export function ManifestViewer({ title, raw, url, at, highlight, alert, badge }: Props) {
   const [paused, setPaused] = useState(false)
   const [frozen, setFrozen] = useState(raw)
   const [scrollTop, setScrollTop] = useState(0)
@@ -40,7 +47,14 @@ export function ManifestViewer({ title, raw, url, at, highlight }: Props) {
     <div className="card overflow-hidden">
       <div className="flex flex-wrap items-start justify-between gap-3 px-4 pb-2.5 pt-3.5">
         <div className="min-w-0">
-          <h3 className="card-title">{title}</h3>
+          <h3 className="card-title">
+            {title}
+            {badge && (
+              <span className="ml-2 rounded bg-pink-50 px-1.5 py-0.5 align-middle font-mono text-micro font-semibold text-pink-600">
+                {badge}
+              </span>
+            )}
+          </h3>
           {url && (
             <p className="truncate font-mono text-[11px] text-ink-faint" title={url}>
               {url}
@@ -75,13 +89,19 @@ export function ManifestViewer({ title, raw, url, at, highlight }: Props) {
           <div style={{ position: 'absolute', top: first * LINE_HEIGHT, left: 0, right: 0 }}>
             {slice.map((line, index) => {
               const number = first + index + 1
-              const marked = highlight?.(line) ?? false
+              const warning = alert?.(line) ?? null
+              const marked = !warning && (highlight?.(line) ?? false)
               return (
                 <div
                   key={number}
                   className={`flex gap-3 px-3 font-mono text-micro ${
-                    marked ? 'border-l-[3px] border-violet-500 bg-violet-50' : 'border-l-[3px] border-transparent'
+                    warning
+                      ? 'border-l-[3px] border-pink-500 bg-pink-50'
+                      : marked
+                        ? 'border-l-[3px] border-violet-500 bg-violet-50'
+                        : 'border-l-[3px] border-transparent'
                   }`}
+                  data-alert={warning ?? undefined}
                   style={{ height: LINE_HEIGHT, lineHeight: `${LINE_HEIGHT}px` }}
                 >
                   <span className="w-10 shrink-0 select-none text-right text-ink-faint">{number}</span>
@@ -96,6 +116,11 @@ export function ManifestViewer({ title, raw, url, at, highlight }: Props) {
                   >
                     {line || ' '}
                   </span>
+                  {warning && (
+                    <span className="ml-auto shrink-0 pr-1 font-sans font-semibold text-pink-600">
+                      {warning}
+                    </span>
+                  )}
                 </div>
               )
             })}

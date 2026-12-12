@@ -110,11 +110,35 @@ Every finding states the measurement, the root cause, the responsible party and 
   as a desktop browser measures a different response than the fleet sees. Eleven Tizen
   releases are declared, from 2.4 to 10.0, plus one desktop string for comparison; the
   default is **Tizen 10.0 (2026)**, set in **Settings → General** and overridable per
-  analysis in every form. The preview player fetches through `/api/proxy`, so its requests
-  carry the same string. The profile and the full User-Agent are recorded in the job's
+  analysis in every form. The preview player is the browser's own: playing straight from the
+  CDN it carries the browser's User-Agent, and through `/api/proxy` the Settings profile; the
+  analysis always goes out as the profile. The profile and the full User-Agent are recorded in the job's
   options, stated in the report appendix and written into the evidence bundle's `README.txt`,
   so a run can be replayed under the conditions it was measured under. The channel
   catalogue, CASCADA and the licence server keep their own.
+- **The preview plays straight from the CDN.** Only the Realtime preview player ever used
+  `/api/proxy`; the analysis is fetched by the backend itself and never crosses the load
+  balancer. At session start the backend asks the master, its first rendition and that
+  rendition's first segment exactly as a browser on this deployment would (its `Origin`, every
+  redirect hop, no `http://` media on an `https://` page), and the player loads every host that
+  answers browsers directly. A host that refuses goes through `/api/proxy`: from the first
+  request when the start-up check found it, otherwise on its first refusal (an ad server in the
+  middle of a break), and each switch appears in the event feed as *Preview delivery*. The line
+  under the player says which hosts, if any, came through StreamLens. **Settings → Preferences
+  → Preview delivery** chooses `direct-first` (the default), `direct-only` (never the proxy; a
+  stream the browser cannot load says why instead) or `proxy` (everything through StreamLens,
+  for a network whose browsers cannot reach the CDNs). Every chart is the same in every mode:
+  the player's own buffer, stalls and rung are measured by hls.js in the browser wherever the
+  bytes came from, and the other fifteen are the backend's measurements.
+- **Ladder out of sync, at a glance.** When the renditions of a Realtime run disagree on their
+  media sequence (MSN) or discontinuity sequence (DSN) number, a red **"MSN = out of sync
+  (7)"** / **"DSN = out of sync (3)"** badge appears beside the evidence tabs (the number is the
+  spread), a banner above **Child playlists** lists every rung's number and its difference from
+  the rest, and the rung that is off has its `#EXT-X-MEDIA-SEQUENCE` or
+  `#EXT-X-DISCONTINUITY-SEQUENCE` line marked in pink. It is the same measurement as the SEQ-008
+  and SEQ-009 findings — renditions requested together in one round, confirmed over
+  consecutive rounds, the thresholds from Settings (MSN spread ≥ 5, DSN spread > 2 by default)
+  — so the badge never shows without the finding behind it.
 - **Virtual Player Buffer.** Plus Player's own buffering configuration modelled against the
   delivery timings actually measured, so Aging and Bulk produce a rebuffering ratio with no
   player attached, and Realtime shows the model next to the real hls.js buffer. The profile
@@ -234,7 +258,17 @@ Outside `local`, StreamLens has no login of its own: it opens from SMS, and ever
 (`cnamet`). nginx asks the backend (`auth_request`), the backend asks SMS
 (`POST /sms/v1/auth/isAuthenticated`) once per login and trusts the answer until the token
 expires (an SMS logout does not revoke it), and a visitor without a valid login is sent to
-the SMS sign-in page. A request that changes something from another site's page is refused,
+the SMS sign-in page.
+
+**Who may use it.** A valid SMS login is not enough. With the same token the backend asks SMS
+`GET /sms/v1/roles/getUserRoles`, and only a user whose roles list the **Settings** menu header
+(`RBA_SMS_REQUIRED_HEADER`) is let in. Anyone else sees **Access Denied** and is returned to the
+SMS home page (`/portalOptions` on the environment's SMS origin, `RBA_SMS_HOME_PATH`) after five
+seconds. A denial is remembered for a minute, so a role granted in SMS takes effect within one.
+Every page carries two round buttons at the top right: **Home** (the SMS home page) and the
+**profile**, which shows the user's knox ID on hover and offers **Logout** (to the SMS home page).
+
+A request that changes something from another site's page is refused,
 since the cookie carries no `SameSite`. Only
 `/streamlens/healthz` is open, for the load balancer. See
 [`docs/SETUP.md`](docs/SETUP.md#sms-login).
@@ -320,11 +354,34 @@ DB_PASSWORD=…
 DB_NAME=rba
 ```
 
-On start RBA creates the `rba` database and its tables, then reports the outcome at
-`/api/health` without revealing the host or the user. It never touches another
-application's tables. If the account cannot create databases, point `DB_NAME` at an
-existing one and set `DB_TABLE_PREFIX=rba_`; every RBA table is then created inside it
-under that prefix.
+It reports the outcome at `/api/health` without revealing the host or the user, and never
+touches another database on the server.
+
+**Before the first `install.sh`.** The installer creates the database named in `DB_NAME`
+— that one name, with `CREATE DATABASE IF NOT EXISTS`, and nothing else on the server — then
+applies the migrations, and only then starts the backend. If either step fails it stops and
+says why; it never starts the backend on a database the migrations did not build. It also
+refuses a `DB_NAME` that already holds tables but no `alembic_version`, naming them: that is
+another application's database, or one built outside the migrations.
+
+When the account may not create databases (a shared MySQL server usually), have the DBA run
+this once before `install.sh`, with the `DB_NAME` and `DB_USER` from `backend/.env`. The grant
+covers that one database and nothing else on the server:
+
+```sql
+CREATE DATABASE IF NOT EXISTS rba CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'rba'@'%' IDENTIFIED BY '<password>';
+GRANT ALL PRIVILEGES ON rba.* TO 'rba'@'%';
+```
+
+Check it from the backend machine: `mysql -h <DB_HOST> -u rba -p -e "SHOW DATABASES"` lists
+`rba`. The same check the installer makes: `cd /opt/rba/backend && sudo runuser -u rba --
+.venv/bin/python -m app.cli create-database`.
+
+`DB_NAME` must be a database nothing else uses: StreamLens's table names (`jobs`, `settings`,
+`channels`, …) are generic. `DB_TABLE_PREFIX` is not for a shared database — the migrations
+create the unprefixed names — so on a shared server the answer is a database of its own, as
+above.
 
 `DB_ENGINE=sqlite` needs nothing else and keeps a single file in `RBA_DATA_DIR` — useful
 for a laptop, not for the deployment.
@@ -335,7 +392,8 @@ from `.env` into the repository.
 
 **Schema**: `channels`, `jobs`, `bulk_items`, `findings`, `incidents`, `samples_playlist`,
 `samples_segment`, `samples_player`, `virtual_buffer`, `playlist_snapshots`, `reports`,
-`settings`, `cascada_samples`, `cascada_daily_samples`, `cascada_error_samples`, `batches`,
+`settings`, `cascada_samples`, `cascada_daily_samples`, `cascada_error_samples`,
+`cascada_viewership_samples`, `batches`,
 `batch_items`, `batch_logs`, `batch_schedules`,
 each sample table indexed on `(job_id, variant, ts)` and on `(job_id, ts)`.
 
@@ -400,6 +458,8 @@ GET    /api/cascada/channel/historical/report.{csv|xlsx}
 GET    /api/cascada/providers   ·  POST /api/cascada/providers/refresh
 GET    /api/cascada/channel/errors?service_id=&channel_name=&country=&refresh=
 GET    /api/cascada/channel/errors/report.{csv|xlsx}
+GET    /api/cascada/channel/viewership?service_id=&channel_name=&country=&source=realtime|historical&refresh=
+GET    /api/cascada/channel/viewership/report.{csv|xlsx}?…&source=
 POST   /api/cascada/scans {country, source: realtime|historical}  ·  GET|DELETE /api/cascada/scans/{id}
 GET    /api/cascada/scans/{id}/report.{csv|xlsx}
 
@@ -411,7 +471,7 @@ GET    /api/batch/batches/{id}/report.{csv|xlsx}      GET /api/batch/columns
 
 GET    /api/reports  ·  GET|DELETE /api/reports/{id}  ·  GET /api/reports/{id}/download
 GET    /api/jobs/{id}/evidence.zip   ·  GET /api/jobs/{id}/snapshots?variant=&at=
-GET    /api/proxy?u=<urlencoded>
+GET    /api/proxy?u=<urlencoded>             the preview player's fallback for hosts that refuse a browser
 GET|PUT /api/settings   ·  GET /api/settings/rules   ·  GET /api/health
 PUT    /api/settings/rules/{rule_id}         reassign one rule's severity; null restores it
 ```
@@ -540,6 +600,14 @@ in UTC, the clock the window is defined in.
 While CASCADA answers, a panel shows what it is fetching, for which channel, and the seconds
 waited so far, with the tiles and the chart held in place.
 
+### Viewership data
+
+**Viewership Data** sits beside Rebuffering Data and Error Data on each channel. Realtime is
+the same GET with `target_metrics[]=view_time_in_sec` (answered as `viewing_time`, one value
+per minute, this week against the last); Historical is the daily POST with
+`"target_metrics": ["viewing_time"]` over the last fourteen complete days, split into the two
+weeks. The axis and tiles read in K / M (54611 is 54K).
+
 ### Historical rebuffering
 
 The same question from a second CASCADA source: `POST /api/data/v1/historical` with
@@ -638,7 +706,12 @@ every one of them is above threshold.
 
 **The report** is written as a table, the same way the CASCADA reports are: `Channel Name`,
 `Service ID`, `Country`, `Avg Rebuffering Ratio (7 days)` labelled from the window actually
-used, `Week [start date - end date]`, `Issues`, `Analysis Summary`.
+used, `High RR Last week?`, `Avg Viewership (current week)`, `Avg Viewership (last week)`,
+`Viewership drops`, `Week [start date - end date]`, `Issues`, `Analysis Summary`.
+
+The four viewership columns are measured for each channel above threshold once it is
+selected. A week-on-week change within ±10% (`viewership_constant_band_pct`) reads
+`Constant`; anything else reads e.g. `Dropped 100K (-33%)` or `Increased 40K (+12%)`.
 
 The last two columns are written for the content partner the report goes to:
 - **Content.** Only ERROR and CRITICAL findings appear, with no rule identifiers and nothing

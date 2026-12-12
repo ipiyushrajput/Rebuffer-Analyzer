@@ -102,7 +102,7 @@ def message(
     link = f"{origin.rstrip('/')}/#/channels/{job_id}" if origin else ""
     text = (
         f"[{TOOL_NAME}] {severity} on {channel} ({job_type}): "
-        f"{finding.get('rule_id')} {finding.get('title')} — {variant}. "
+        f"{finding.get('rule_id')} {finding.get('title')} on {variant}. "
         f"{finding.get('detail')} Owner: {finding.get('owner_label') or finding.get('owner')}."
         + (f" {link}" if link else "")
     )

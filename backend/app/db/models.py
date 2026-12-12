@@ -474,6 +474,9 @@ class BatchItem(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Spike windows matched against aging events, computed when the next report is generated.
     correlation: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # Viewing time this week and last, how it moved, and whether last week's rebuffering was
+    # already high (`app/batch/viewership.py`), for the report's viewership columns.
+    viewership: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True, default=dict)
 
     batch: Mapped[Batch] = relationship(back_populates="items")
 
@@ -622,6 +625,45 @@ class CascadaErrorSample(Base):
 
     __table_args__ = (
         Index("ix_cascada_error_window", "service_id", "window_from", "window_to", unique=True),
+    )
+
+
+class CascadaViewershipSample(Base):
+    """One channel's CASCADA viewing time for a week and the week before it.
+
+    A table of its own, as errors have: viewing time is neither a percentage nor a count, and
+    the batch pipeline reads `cascada_samples` as the rebuffering record. `source` says which
+    call measured it: `realtime` holds one value per minute, `historical` one per UTC day.
+    """
+
+    __tablename__ = _t("cascada_viewership_samples")
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    service_id: Mapped[str] = mapped_column(String(64), index=True)
+    channel_name: Mapped[str] = mapped_column(String(255))
+    country: Mapped[str | None] = mapped_column(String(8), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(16), default="realtime")
+    window_from: Mapped[int] = mapped_column(BigInteger)
+    window_to: Mapped[int] = mapped_column(BigInteger)
+    fetched_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, index=True
+    )
+    # The mean of the measured points of this week and of the week before, in `series.unit`.
+    average: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous_average: Mapped[float | None] = mapped_column(Float, nullable=True)
+    truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Both weeks' points and the unit CASCADA stated.
+    series: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    __table_args__ = (
+        Index(
+            "ix_cascada_viewership_window",
+            "service_id",
+            "source",
+            "window_from",
+            "window_to",
+            unique=True,
+        ),
     )
 
 

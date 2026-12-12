@@ -26,6 +26,7 @@ from app.cascada.client import CHANNEL_COUNTRY, describe_window
 from app.cascada.errors import ErrorWindow
 from app.cascada.series import Window
 from app.cascada.store import ChannelWindow
+from app.cascada.viewership import ViewershipWindow, compact
 
 CHANNEL_COLUMNS = (
     "timestamp_utc",
@@ -129,7 +130,7 @@ def _country_about(
     """What the table above was measured against, as label/value pairs."""
     about = [
         ["field", "value"],
-        ["report", "Samsung TV Plus — CASCADA rebuffering report"],
+        ["report", "Samsung TV Plus CASCADA rebuffering report"],
         ["country", country],
         ["source", _source_note(source)],
         ["window_utc", window_label if source == "historical" else describe_window(window)],
@@ -159,8 +160,8 @@ def _country_about(
 
 def _source_note(source: str) -> str:
     if source == "historical":
-        return "historical — one value per UTC day, the last 7 complete days"
-    return "realtime — one value per minute"
+        return "historical: one value per UTC day, the last 7 complete days"
+    return "realtime: one value per minute"
 
 
 def _columns(source: str) -> tuple[str, ...]:
@@ -279,7 +280,7 @@ def _channel_about(entry: ChannelWindow) -> list[list[str]]:
     stats = entry.stats
     about = [
         ["field", "value"],
-        ["report", "Samsung TV Plus — CASCADA rebuffering report"],
+        ["report", "Samsung TV Plus CASCADA rebuffering report"],
         ["channel", entry.channel_name],
         ["service_id", entry.service_id],
         ["country", entry.country],
@@ -355,7 +356,7 @@ def _historical_about(entry: ChannelWindow) -> list[list[str]]:
     returned = details.get("returned_days") or {}
     about = [
         ["field", "value"],
-        ["report", "Samsung TV Plus — CASCADA historical rebuffering report"],
+        ["report", "Samsung TV Plus CASCADA historical rebuffering report"],
         ["source", _source_note("historical")],
         ["channel", entry.channel_name],
         ["service_id", entry.service_id],
@@ -448,7 +449,7 @@ def _error_about(entry: ErrorWindow) -> list[list[str]]:
     threshold = stats.threshold_per_min
     about = [
         ["field", "value"],
-        ["report", "Samsung TV Plus — CASCADA error report"],
+        ["report", "Samsung TV Plus CASCADA error report"],
         ["channel", entry.channel_name],
         ["service_id", entry.service_id],
         ["country", entry.country],
@@ -513,6 +514,69 @@ def errors_xlsx(entry: ErrorWindow) -> bytes:
     for line in _error_about(entry):
         about.append(line)
 
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+# -- viewership --------------------------------------------------------------
+
+
+VIEWERSHIP_COLUMNS = ("time_utc", "week", "viewing_time")
+
+
+def _viewership_rows(entry: ViewershipWindow) -> list[list[Any]]:
+    """Every point of both weeks, this week first, each labelled with its week."""
+    return [[p.at.isoformat(), "current", p.value] for p in entry.origin] + [
+        [p.at.isoformat(), "previous", p.value] for p in entry.comparison
+    ]
+
+
+def _viewership_about(entry: ViewershipWindow) -> list[list[str]]:
+    moved = entry.change()
+    return [
+        ["Channel", entry.channel_name],
+        ["Service ID", entry.service_id],
+        ["Country", entry.country],
+        ["Source", f"{entry.source}, one value per {entry.granularity}"],
+        ["Unit", entry.unit],
+        ["Window (UTC)", f"{entry.window.start.isoformat()} to {entry.window.end.isoformat()}"],
+        ["Average this week", compact_value(entry.average)],
+        ["Average last week", compact_value(entry.previous_average)],
+        ["Week on week", moved.text or "Not measured"],
+        ["Fetched at (UTC)", entry.fetched_at.isoformat()],
+    ]
+
+
+def compact_value(value: float | None) -> str:
+    return compact(value)
+
+
+def viewership_csv(entry: ViewershipWindow) -> str:
+    """One channel's viewing time: one row per point of both weeks, then the summary."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(list(VIEWERSHIP_COLUMNS))
+    writer.writerows(_viewership_rows(entry))
+    writer.writerow([])
+    writer.writerows(_viewership_about(entry))
+    return buffer.getvalue()
+
+
+def viewership_xlsx(entry: ViewershipWindow) -> bytes:
+    """The same content as a workbook: the points on one sheet, the summary on another."""
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    points = workbook.active
+    points.title = "viewership"
+    points.append(list(VIEWERSHIP_COLUMNS))
+    for row in _viewership_rows(entry):
+        points.append(row)
+    points.freeze_panes = "A2"
+    about = workbook.create_sheet(ABOUT_SHEET)
+    for line in _viewership_about(entry):
+        about.append(line)
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()

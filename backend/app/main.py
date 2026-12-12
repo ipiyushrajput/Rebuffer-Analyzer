@@ -55,7 +55,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if drift:
         logger.error(
             "the database is behind this build: %s. Until the migration is applied, every "
-            "write to those tables is refused and the measurements in them are lost — %s.",
+            "write to those tables is refused and the measurements in them are lost. %s.",
             db_session.describe_drift(drift),
             db_session.MIGRATION_COMMAND,
         )

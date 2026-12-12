@@ -8,6 +8,12 @@ otherwise. SMS reads the token from the `X-Access-Token` header as well as the c
 `Menu: Login`, as its own pages send; without them it answers 403 to a valid token. A visitor
 without a valid login is sent to the SMS home page to sign in.
 
+A valid login is not enough. StreamLens is for the users SMS grants its `Settings` menu
+(`RBA_SMS_REQUIRED_HEADER`): with the same token, `GET /sms/v1/roles/getUserRoles` lists the
+menu headers the user holds (`Result.headers[].headerName`), and a user without that one is
+refused with "Access Denied" and sent to the SMS home page (`RBA_SMS_HOME_PATH`). SMS that
+cannot list the roles lets nobody in, exactly as a login check that cannot answer.
+
 nginx asks `GET /api/auth/verify` before serving the page, its assets, an API call or a
 WebSocket (`auth_request`), and `AuthMiddleware` applies the same check to anything reaching the
 backend directly, so neither path is open. With `RBA_ENV=local` nothing is checked.
@@ -18,7 +24,8 @@ SMS is asked as rarely as the login allows:
   signed-in user's clicks never reach SMS;
 - requests that arrive together for an unknown token share one call;
 - a token whose `exp` has passed is refused without a call;
-- a refusal is kept for a minute, so a stale cookie cannot hammer SMS;
+- a refusal, or a user without the role, is kept for a minute, so a stale cookie cannot hammer
+  SMS and a role granted in SMS takes effect within a minute;
 - an SMS that cannot answer is never remembered, and never lets anyone in.
 
 An SMS logout does not revoke the token, so StreamLens trusts it until `exp` exactly as SMS
@@ -49,11 +56,16 @@ from app.net.fetcher import Fetcher
 
 logger = logging.getLogger(__name__)
 
-ALLOWED, REFUSED, UNVERIFIABLE = 200, 401, 503
+ALLOWED, REFUSED, FORBIDDEN, UNVERIFIABLE = 200, 401, 403, 503
 # How the verify endpoint spells UNVERIFIABLE to nginx, whose auth_request takes only 2xx/401/403.
 NGINX_UNVERIFIABLE = 403
 USER_HEADER = "X-StreamLens-User"
 LOGIN_HEADER = "X-Login-URL"
+# Set on a 403 from the verify endpoint when the user lacks the role, so nginx tells "Access
+# Denied" apart from "SMS cannot answer", which travels as 403 too.
+DENIED_HEADER = "X-StreamLens-Denied"
+HOME_HEADER = "X-SMS-Home"
+ACCESS_DENIED = "Access Denied"
 
 # Reachable without a login: the check itself, and the probes a load balancer or monitoring
 # makes against the backend directly (they report state, never data).
@@ -149,7 +161,7 @@ def _remember(key: str, verdict: Verdict, token: str) -> None:
         lifetime = (expiry - now) if expiry is not None else float(settings.rba_sms_auth_fallback_s)
         if settings.rba_sms_auth_max_cache_s > 0:
             lifetime = min(lifetime, float(settings.rba_sms_auth_max_cache_s))
-    elif verdict.status == REFUSED:
+    elif verdict.status in (REFUSED, FORBIDDEN):
         lifetime = float(settings.rba_sms_auth_refused_cache_s)
     else:
         return  # SMS could not answer: ask again next time.
@@ -178,7 +190,88 @@ def _read_user(body: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _sms_headers(token: str) -> dict[str, str]:
+    """What SMS's own pages send: the token as the cookie and in its header, and `Menu`."""
+    settings = get_settings()
+    return {
+        "Cookie": f"{settings.rba_sms_cookie_name}={token}",
+        settings.rba_sms_token_header: token,
+        "Menu": settings.rba_sms_menu,
+        "Origin": settings.site_origin,
+        "Referer": settings.home_url,
+        "Accept": "application/json",
+        "User-Agent": "StreamLens",
+    }
+
+
+def role_headers(body: str) -> tuple[bool, list[str]]:
+    """Whether a getUserRoles reply says Pass, and the menu headers it lists."""
+    try:
+        payload: Any = json.loads(body)
+    except ValueError:
+        return False, []
+    if not isinstance(payload, dict) or str(payload.get("Status", "")).lower() != "pass":
+        return False, []
+    result = payload.get("Result")
+    entries = result.get("headers") if isinstance(result, dict) else None
+    names = [
+        str(entry.get("headerName", "")).strip()
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+    ]
+    return True, [name for name in names if name]
+
+
+async def _ask_roles(token: str, user: str) -> Verdict:
+    """Whether SMS grants this user the menu header StreamLens requires."""
+    settings = get_settings()
+    required = settings.rba_sms_required_header.strip()
+    if not required:
+        return Verdict(ALLOWED, user=user)
+    fetcher = Fetcher(timeout_s=settings.rba_sms_timeout_s, per_host_connections=4)
+    try:
+        result = await fetcher.fetch(
+            f"{settings.sms_origin}{settings.rba_sms_roles_path}",
+            headers=_sms_headers(token),
+            max_redirects=0,
+        )
+    finally:
+        await fetcher.aclose()
+
+    last = result.hops[-1] if result.hops else None
+    if (last is not None and 300 <= last.status < 400) or result.status in (401, 403):
+        _log_refusal(f"SMS refused the role lookup (HTTP {last.status if last else result.status})")
+        return Verdict(REFUSED, reason="The SMS login is not valid.")
+    if result.error is not None and result.status == 0:
+        logger.warning("the SMS role lookup did not answer: %s", result.error.split(":")[0])
+        return Verdict(UNVERIFIABLE, reason="The SMS role service did not answer.")
+    if result.status != 200:
+        logger.warning("the SMS role lookup answered HTTP %s", result.status)
+        return Verdict(UNVERIFIABLE, reason=f"The SMS role service answered HTTP {result.status}.")
+    passed, headers = role_headers(result.text)
+    if passed and required.casefold() in {name.casefold() for name in headers}:
+        return Verdict(ALLOWED, user=user)
+    _log_refusal(
+        f"the SMS user holds no {required!r} role"
+        if passed
+        else "SMS answered the role lookup without Status=Pass"
+    )
+    return Verdict(
+        FORBIDDEN,
+        user=user,
+        reason=f"{ACCESS_DENIED}: your SMS account does not have {required} access.",
+    )
+
+
 async def _ask_sms(token: str) -> Verdict:
+    """SMS's login check, then its role lookup for a login it passed."""
+    verdict = await _ask_login(token)
+    if not verdict.allowed:
+        return verdict
+    return await _ask_roles(token, verdict.user)
+
+
+async def _ask_login(token: str) -> Verdict:
     settings = get_settings()
     url = f"{settings.sms_origin}{settings.rba_sms_verify_path}"
     fetcher = Fetcher(timeout_s=settings.rba_sms_timeout_s, per_host_connections=4)
@@ -186,14 +279,7 @@ async def _ask_sms(token: str) -> Verdict:
         result = await fetcher.fetch(
             url,
             method="POST",
-            headers={
-                "Cookie": f"{settings.rba_sms_cookie_name}={token}",
-                settings.rba_sms_token_header: token,
-                "Menu": settings.rba_sms_menu,
-                "Origin": settings.site_origin,
-                "Accept": "application/json",
-                "User-Agent": "StreamLens",
-            },
+            headers=_sms_headers(token),
             content=b"",
             # SMS sends a signed-out visitor to its login page; that redirect is a refusal.
             max_redirects=0,
@@ -261,8 +347,23 @@ async def verify(token: str | None) -> Verdict:
 
 
 def refusal(verdict: Verdict, status_code: int | None = None) -> JSONResponse:
-    """What an API caller is told: why, and where to sign in."""
-    login_url = get_settings().login_url
+    """What an API caller is told: why, and where to sign in, or where to go instead."""
+    settings = get_settings()
+    if verdict.status == FORBIDDEN:
+        return JSONResponse(
+            {
+                "detail": verdict.reason or ACCESS_DENIED,
+                "access_denied": True,
+                "home_url": settings.home_url,
+            },
+            status_code=FORBIDDEN,
+            headers={
+                DENIED_HEADER: "role",
+                HOME_HEADER: settings.home_url,
+                "Cache-Control": "no-store",
+            },
+        )
+    login_url = settings.login_url
     return JSONResponse(
         {"detail": verdict.reason or "Sign in to SMS to use StreamLens.", "login_url": login_url},
         status_code=status_code or verdict.status,

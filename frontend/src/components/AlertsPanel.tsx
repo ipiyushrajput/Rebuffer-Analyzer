@@ -81,7 +81,7 @@ export function AlertsPanel() {
           <input
             id="alert-webhook"
             className="input-mono"
-            placeholder={draft.webhook_set ? `set — ${draft.webhook_host} — type to replace` : 'https://…'}
+            placeholder={draft.webhook_set ? `Set (${draft.webhook_host}). Type to replace` : 'https://…'}
             value={webhook}
             onChange={(e) => setWebhook(e.target.value)}
             autoComplete="off"
@@ -168,7 +168,7 @@ export function AlertsPanel() {
             {test.data.delivered ? 'The test message was delivered.' : `Not delivered: ${test.data.problem}`}
           </InlineAlert>
         )}
-        <p className="text-micro text-ink-muted">
+        <p className="field-hint">
           One message per issue per run; acknowledged behaviours are never sent.
         </p>
       </div>

@@ -44,7 +44,7 @@ async def _schema_status() -> dict[str, Any]:
         "ok": False,
         "detail": (
             f"{db_session.describe_drift(drift)}. Writes to those tables are refused until "
-            f"the migration is applied — {db_session.MIGRATION_COMMAND}."
+            f"the migration is applied. {db_session.MIGRATION_COMMAND}."
         ),
         "missing": drift,
     }

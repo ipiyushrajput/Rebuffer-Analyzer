@@ -44,7 +44,7 @@ function Cell({
   measured: string | number | null | undefined
 }) {
   const shown = (value: string | number | null | undefined) =>
-    value === null || value === undefined || value === '' ? '—' : String(value)
+    value === null || value === undefined || value === '' ? 'n/a' : String(value)
   const differs = declared != null && measured != null && String(declared) !== String(measured)
   return (
     <td className={cx(differs && 'bg-pink-50')}>
@@ -95,7 +95,7 @@ export function LadderTable({ rows }: { rows: LadderRow[] }) {
               <tr key={`${row.layer}:${row.variant}`}>
                 <td className="font-semibold text-ink">{row.variant}</td>
                 <td className="text-micro text-ink">
-                  {row.layout ? row.layout.layout : '—'}
+                  {row.layout ? row.layout.layout : 'n/a'}
                   {row.layout && row.layout.audio_variants.length > 0 && (
                     <div className="font-mono text-[11px] text-ink-faint">
                       {row.layout.audio_variants.join(', ')}
@@ -110,7 +110,7 @@ export function LadderTable({ rows }: { rows: LadderRow[] }) {
                 />
                 <Cell declared={row.declared.codecs} measured={row.measured.audio_codec} />
                 <Cell
-                  declared={`${row.measured.profile ?? '—'} ${row.measured.level ?? ''}`.trim()}
+                  declared={`${row.measured.profile ?? 'n/a'} ${row.measured.level ?? ''}`.trim()}
                   measured={undefined}
                 />
                 <td
@@ -119,12 +119,12 @@ export function LadderTable({ rows }: { rows: LadderRow[] }) {
                     refFramesDiffer ? 'bg-pink-50 text-pink-600' : 'text-ink',
                   )}
                 >
-                  {row.measured.max_num_ref_frames ?? '—'}
+                  {row.measured.max_num_ref_frames ?? 'n/a'}
                 </td>
                 <Cell declared={row.measured.scan_type} measured={undefined} />
                 <Cell
                   declared={
-                    row.measured.peak_kbps ? `${Math.round(row.measured.peak_kbps)} kbit/s` : '—'
+                    row.measured.peak_kbps ? `${Math.round(row.measured.peak_kbps)} kbit/s` : 'n/a'
                   }
                   measured={undefined}
                 />

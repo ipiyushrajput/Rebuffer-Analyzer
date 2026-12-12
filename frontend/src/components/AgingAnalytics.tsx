@@ -181,7 +181,7 @@ export function AgingAnalytics({
           </p>
         ) : (
           /* Each chart carries its own card, title and empty state. They are rendered as
-             they are — the aging screen and the Realtime screen draw the same figure. */
+             they are: the aging screen and the Realtime screen draw the same figure. */
           <div className="grid gap-3 xl:grid-cols-2">
             <FetchTimingChart snapshots={snapshots} />
             <StatusHeatmapChart segments={segments} reason={reason} />

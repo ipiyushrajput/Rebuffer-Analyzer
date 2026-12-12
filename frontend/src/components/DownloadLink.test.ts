@@ -32,3 +32,10 @@ describe('a download that may need preparing', () => {
     expect(withCheck('/x?a=1')).toBe('/x?a=1&check=true')
   })
 })
+
+describe('a download refused for want of the StreamLens role', () => {
+  it('leaves for the SMS home page', () => {
+    const home = 'https://sms.example.test/portalOptions'
+    expect(nextStep(403, { access_denied: true, home_url: home })).toEqual({ kind: 'login', url: home })
+  })
+})

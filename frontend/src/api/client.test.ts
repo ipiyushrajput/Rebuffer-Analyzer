@@ -75,6 +75,43 @@ describe('a lapsed SMS login', () => {
   })
 })
 
+describe('a user without the StreamLens role', () => {
+  const home = 'https://sms.example.test/portalOptions'
+  const denied = { detail: 'Access Denied', access_denied: true, home_url: home }
+
+  it('names the SMS home page for a 403 that says access is denied', async () => {
+    const { accessDeniedHome } = await clientUnder('/streamlens/')
+    expect(accessDeniedHome(403, denied)).toBe(home)
+  })
+
+  it('follows nothing else', async () => {
+    const { accessDeniedHome } = await clientUnder('/streamlens/')
+    expect(accessDeniedHome(403, { home_url: home })).toBeNull()
+    expect(accessDeniedHome(401, denied)).toBeNull()
+    expect(accessDeniedHome(403, { ...denied, home_url: 'javascript:alert(1)' })).toBeNull()
+    expect(accessDeniedHome(403, 'text body')).toBeNull()
+  })
+
+  it('shows Access Denied, then sends the page to the SMS home page', async () => {
+    vi.useFakeTimers()
+    const { api, ACCESS_DENIED_REDIRECT_MS } = await clientUnder('/streamlens/')
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(denied), { status: 403 })),
+    )
+    await expect(api.get('/settings')).rejects.toThrow('Access Denied')
+    expect(document.getElementById('access-denied')?.textContent).toContain('Access Denied')
+    expect(assign).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(ACCESS_DENIED_REDIRECT_MS)
+    expect(assign).toHaveBeenCalledWith(home)
+    document.getElementById('access-denied')?.remove()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+})
+
 describe('download addresses', () => {
   // SMS's load balancer answers any path ending in .zip itself (503), so none may.
   it('carry no file extension', async () => {

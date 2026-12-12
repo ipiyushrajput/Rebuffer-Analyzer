@@ -79,6 +79,11 @@ body {
     @apply text-small text-ink-muted;
   }
 
+  /* Help text under a form field: smaller and quieter than the value it explains. */
+  .field-hint {
+    @apply mt-1 text-hint text-ink-muted;
+  }
+
   .card-divider {
     @apply border-t border-surface-line;
   }

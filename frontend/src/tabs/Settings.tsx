@@ -34,6 +34,7 @@ interface SettingsPayload {
   preferences: Record<string, number | boolean | string>
   ua_profiles: { id: string; label: string; user_agent: string }[]
   catalogue_sources?: CatalogueSourceOption[]
+  preview_deliveries?: { id: string; label: string }[]
 }
 
 type GroupId =
@@ -86,6 +87,9 @@ const GROUPS: { id: GroupId; title: string; keys: string[] }[] = [
       'segment_extinf_absolute_max_s',
       'playlist_cache_max_age_factor',
       'master_repoll_interval_s',
+      // Ad breaks: followed from CUE-OUT to CUE-IN across polls.
+      'ad_break_duration_tolerance_s',
+      'ad_cue_match_segments',
     ],
   },
   {
@@ -149,6 +153,7 @@ const GROUPS: { id: GroupId; title: string; keys: string[] }[] = [
     keys: [
       'cascada_rebuffering_threshold_pct',
       'cascada_error_threshold_per_min',
+      'viewership_constant_band_pct',
       'cascada_window_days',
       'cascada_scan_concurrency',
       'cascada_cache_ttl_minutes',
@@ -283,7 +288,7 @@ export function SettingsTab() {
                  * answer. Both are shown because an operator picking a profile is choosing a
                  * measurement condition, not a cosmetic setting.
                  */}
-                <p className="mt-1 break-all font-mono text-[11px] leading-snug text-ink-muted">
+                <p className="mt-1 break-all font-mono text-hint text-ink-muted">
                   {uaProfiles.find((p) => p.id === String(preferences.ua_profile ?? ''))
                     ?.user_agent ?? ''}
                 </p>
@@ -308,16 +313,34 @@ export function SettingsTab() {
                  * channel list. OSB needs its service key on the server; the page is told only
                  * whether it is set.
                  */}
-                <p className="mt-1 text-micro leading-snug text-ink-muted">
-                  Used by All channels, CASCADA scans and automated batches.
+                <p className="field-hint">
+                  Used by All channels, CASCADA and batches.
                   {chosenCatalogue && !chosenCatalogue.configured && (
-                    <span className="text-pink-600">
-                      {' '}
-                      The OSB service key is not set on the server (RBA_OSB_SERVICE_KEY in
-                      backend/.env), so OSB requests fail until it is.
-                    </span>
+                    <span className="text-pink-600"> RBA_OSB_SERVICE_KEY is not set on the server.</span>
                   )}
                 </p>
+              </Field>
+              <Field label="Preview delivery" htmlFor="pref-preview-delivery">
+                <select
+                  id="pref-preview-delivery"
+                  className="input"
+                  value={String(preferences.preview_delivery ?? 'direct-first')}
+                  onChange={(e) =>
+                    setPreferences({ ...preferences, preview_delivery: e.target.value })
+                  }
+                >
+                  {(settings.preview_deliveries ?? []).map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {/*
+                 * Only the Realtime preview player is affected. Whatever it loads through
+                 * StreamLens crosses the shared load balancer; the analysis itself is always
+                 * fetched by the backend and never crosses it.
+                 */}
+                <p className="field-hint">Realtime preview player only. Analysis is unaffected.</p>
               </Field>
               <Field label="Maximum concurrent jobs" htmlFor="pref-jobs">
                 <input
@@ -351,7 +374,7 @@ export function SettingsTab() {
               {/* One retention for everything: runs, findings, reports, poll logs, recordings,
                   archives, batches and CASCADA samples, in the database and in storage. */}
               <Field
-                label="Retention (days) — everything StreamLens keeps"
+                label="Retention (days)"
                 htmlFor="pref-retention"
               >
                 <input
@@ -553,7 +576,7 @@ function RuleCatalogue() {
     <div>
       <CardHeader
         title="Rule catalogue"
-        subtitle={`${data?.count ?? 0} rules, each with the threshold it reads and the party that owns the fix. Changing a severity here changes what every job started afterwards reports.`}
+        subtitle={`${data?.count ?? 0} rules. A severity change applies to jobs started afterwards.`}
         actions={
           <label className="relative">
             <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint">
@@ -661,7 +684,7 @@ function RuleCatalogue() {
                     <p className="text-micro text-ink-muted">Fix: {rule.fix}</p>
                   </td>
                   <td className="font-mono text-micro text-ink-soft">
-                    {rule.thresholds.join(', ') || '—'}
+                    {rule.thresholds.join(', ') || 'n/a'}
                   </td>
                   <td className="whitespace-nowrap font-mono text-micro">
                     <PrecisionCell value={precision.data?.rules[rule.id]} />
@@ -678,7 +701,7 @@ function RuleCatalogue() {
 
 /** Confirmed / false positive, and the share that were real; a dash before any review. */
 function PrecisionCell({ value }: { value?: RulePrecision }) {
-  if (!value || value.reviewed === 0) return <span className="text-ink-faint">—</span>
+  if (!value || value.reviewed === 0) return <span className="text-ink-faint">n/a</span>
   const share = value.precision ?? 0
   return (
     <span

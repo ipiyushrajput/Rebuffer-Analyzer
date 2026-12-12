@@ -16,6 +16,52 @@ from app.hls.uri import resolve
 _ATTR_RE = re.compile(r'([A-Za-z0-9_-]+)=("[^"]*"|[^,]*)')
 
 
+# Ad markers other than CUE-OUT / CUE-OUT-CONT / CUE-IN. They tell the analyzer a playlist
+# signals a break; their durations are not judged.
+OTHER_AD_MARKERS = (
+    "#EXT-OATCLS-SCTE35",
+    "#EXT-X-SCTE35",
+    "#EXT-X-SPLICEPOINT-SCTE35",
+    "#EXT-X-CUE:",
+)
+
+
+AD_DATERANGE_WORDS = frozenset(
+    {"ad", "ads", "scte", "scte35", "splice", "break", "avail", "interstitial"}
+)
+
+
+def cue_out_duration(body: str) -> float:
+    """The length an EXT-X-CUE-OUT declares: `DURATION=120`, `Duration=120.000` or `120`.
+
+    0.0 when it declares none, which is a break of unstated length rather than an empty one.
+    """
+    attrs = parse_attributes(body)
+    value = _f(attrs.get("DURATION") or body.strip().split(",")[0])
+    return value if value is not None and value > 0 else 0.0
+
+
+def cue_out_cont(body: str) -> tuple[float | None, float | None]:
+    """(elapsed, declared) from EXT-X-CUE-OUT-CONT.
+
+    Both spellings are read: `ElapsedTime=13.067,Duration=120.000,SCTE35=...` and `13.067/120`.
+    """
+    text = body.strip()
+    if "=" not in text and "/" in text:
+        elapsed, _, total = text.partition("/")
+        return _f(elapsed.strip()), _f(total.strip().split(",")[0])
+    attrs = parse_attributes(text)
+    return _f(attrs.get("ELAPSEDTIME")), _f(attrs.get("DURATION"))
+
+
+def is_ad_daterange(attrs: dict[str, str]) -> bool:
+    """An EXT-X-DATERANGE that carries SCTE-35, or names itself an ad or a splice."""
+    if any(key.startswith("SCTE35") for key in attrs):
+        return True
+    words = set(re.split(r"[^a-z0-9]+", f"{attrs.get('CLASS', '')} {attrs.get('ID', '')}".lower()))
+    return bool(words & AD_DATERANGE_WORDS)
+
+
 def parse_attributes(value: str) -> dict[str, str]:
     """Parse an HLS attribute list, keeping values verbatim minus surrounding quotes."""
     attrs: dict[str, str] = {}
@@ -205,9 +251,26 @@ class Segment:
     gap: bool = False
     map_uri: str | None = None
     title: str = ""
+    # EXT-X-CUE-OUT before this segment: the declared break length, 0.0 when none is stated.
     cue_out: float | None = None
+    # EXT-X-CUE-OUT-CONT before this segment, as (elapsed s, declared s). A break that is still
+    # running; it is never a new break.
+    cue_out_cont: tuple[float | None, float | None] | None = None
     cue_in: bool = False
     daterange: dict[str, str] | None = None
+    # Every other ad marker before this segment (EXT-OATCLS-SCTE35, EXT-X-SCTE35,
+    # EXT-X-SPLICEPOINT-SCTE35, EXT-X-CUE, an SCTE-35 EXT-X-DATERANGE), by tag name.
+    ad_markers: tuple[str, ...] = ()
+
+    @property
+    def has_ad_marker(self) -> bool:
+        """Whether any tag before this segment signals an ad boundary or a break in progress."""
+        return bool(
+            self.cue_out is not None
+            or self.cue_out_cont is not None
+            or self.cue_in
+            or self.ad_markers
+        )
 
 
 @dataclass(slots=True)
@@ -344,8 +407,10 @@ def parse_media(text: str, final_url: str) -> MediaPlaylist:
     pending_byterange: str | None = None
     pending_gap = False
     pending_cue_out: float | None = None
+    pending_cue_cont: tuple[float | None, float | None] | None = None
     pending_cue_in = False
     pending_daterange: dict[str, str] | None = None
+    pending_markers: list[str] = []
     current_key: dict[str, str] | None = None
     current_map: str | None = None
     msn = 0
@@ -385,8 +450,10 @@ def parse_media(text: str, final_url: str) -> MediaPlaylist:
                     map_uri=current_map,
                     title=pending_title,
                     cue_out=pending_cue_out,
+                    cue_out_cont=pending_cue_cont,
                     cue_in=pending_cue_in,
                     daterange=pending_daterange,
+                    ad_markers=tuple(pending_markers),
                 )
             )
             msn += 1
@@ -398,8 +465,10 @@ def parse_media(text: str, final_url: str) -> MediaPlaylist:
             pending_byterange = None
             pending_gap = False
             pending_cue_out = None
+            pending_cue_cont = None
             pending_cue_in = False
             pending_daterange = None
+            pending_markers = []
             continue
 
         if line.startswith("#EXTINF:"):
@@ -441,17 +510,25 @@ def parse_media(text: str, final_url: str) -> MediaPlaylist:
             playlist.iframes_only = True
         elif line == "#EXT-X-INDEPENDENT-SEGMENTS":
             playlist.independent_segments = True
-        elif line.startswith("#EXT-X-CUE-OUT"):
-            body = line.split(":", 1)[1] if ":" in line else ""
-            attrs = parse_attributes(body)
-            pending_cue_out = _f(attrs.get("DURATION") or body.strip()) or 0.0
-        elif line.startswith("#EXT-X-CUE-IN"):
+        # CUE-OUT-CONT first: it starts with "#EXT-X-CUE-OUT" too, and read as CUE-OUT every
+        # segment of a running break opened a new one.
+        elif line.startswith("#EXT-X-CUE-OUT-CONT"):
+            pending_cue_cont = cue_out_cont(line.split(":", 1)[1] if ":" in line else "")
+        elif line == "#EXT-X-CUE-OUT" or line.startswith("#EXT-X-CUE-OUT:"):
+            pending_cue_out = cue_out_duration(line.split(":", 1)[1] if ":" in line else "")
+        elif line == "#EXT-X-CUE-IN" or line.startswith("#EXT-X-CUE-IN:"):
             pending_cue_in = True
         elif line.startswith("#EXT-X-DATERANGE:"):
             attrs = parse_attributes(line.split(":", 1)[1])
             attrs["_line"] = str(number)
             playlist.dateranges.append(attrs)
             pending_daterange = attrs
+            if is_ad_daterange(attrs):
+                pending_markers.append("EXT-X-DATERANGE")
+        elif line.startswith(OTHER_AD_MARKERS):
+            pending_markers.append(line[1:].split(":", 1)[0])
+            if line.startswith("#EXT-X-"):
+                playlist.unknown_tags.append(record)
         elif line.startswith("#EXT-X-SERVER-CONTROL:"):
             playlist.server_control = parse_attributes(line.split(":", 1)[1])
         elif line.startswith("#EXT-X-PART-INF:"):

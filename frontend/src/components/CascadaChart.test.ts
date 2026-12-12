@@ -217,19 +217,19 @@ describe('how error figures are written', () => {
     expect(formatCount(231480)).toBe('231,480')
     expect(formatCount(643.04, 1)).toBe('643')
     expect(formatCount(535.94, 1)).toBe('535.9')
-    expect(formatCount(null)).toBe('—')
+    expect(formatCount(null)).toBe('n/a')
   })
 
   it('shortens a total of a million or more and leaves a smaller one whole', () => {
     expect(formatCompact(5961234)).toBe('5.96M')
     expect(formatCompact(231480)).toBe('231,480')
-    expect(formatCompact(null)).toBe('—')
+    expect(formatCompact(null)).toBe('n/a')
   })
 
   it('writes a change with its sign', () => {
     expect(formatChange(12.345)).toBe('+12.3 %')
     expect(formatChange(-39.7)).toBe('-39.7 %')
-    expect(formatChange(null)).toBe('—')
+    expect(formatChange(null)).toBe('n/a')
   })
 })
 

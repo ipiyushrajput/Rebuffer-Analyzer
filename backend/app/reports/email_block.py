@@ -90,7 +90,7 @@ def build_blocks(
         worst = groups[0].severity
 
         subject = (
-            f"[TV Plus] {worst.value} — {channel_name} — {groups[0].lead.rule.title} "
+            f"[TV Plus] {worst.value}: {channel_name}, {groups[0].lead.rule.title} "
             f"({len(groups)} finding(s))"
         )
 
@@ -117,7 +117,7 @@ def build_blocks(
             lead = group.lead
             label = "Renditions" if len(group.members) > 1 else "Rendition"
             body_lines += [
-                f"{index}. [{group.severity.value}] {lead.rule.id} — {lead.rule.title}",
+                f"{index}. [{group.severity.value}] {lead.rule.id}: {lead.rule.title}",
                 f"   {label}: {group.rendition_label()}",
                 f"   Occurrences: {group.count}, first {group.first_seen.isoformat()}, "
                 f"last {group.last_seen.isoformat()}",

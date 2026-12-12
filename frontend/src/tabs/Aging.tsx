@@ -46,7 +46,7 @@ import {
   isTerminal,
   type Severity,
 } from '../lib/constants'
-import { duration, localDateTime, utcTitle } from '../lib/format'
+import { duration, localDateTime, utcTitle, verdictName } from '../lib/format'
 import { usePaged } from '../lib/paging'
 import { usePrefill, type ChannelPrefill } from '../lib/prefill'
 import type { FindingData, VerdictData } from '../ws/messages'
@@ -239,7 +239,7 @@ export function AgingTab({ thresholds, prefill = null }: Props) {
               value={form}
               onChange={setForm}
               disabled={create.isPending}
-              recordLabel="Record incident clips — every rendition around each incident"
+              recordLabel="Record incident clips: every rendition around each incident"
             />
 
             <div className="mt-4 grid gap-3 border-t border-surface-line pt-4 lg:grid-cols-[1fr_160px]">
@@ -424,13 +424,13 @@ function JobRow({
       <td className="font-mono text-micro text-ink-soft">{duration(job.remaining_s)}</td>
       <td>
         <div className="flex flex-wrap gap-1">
-          {counts.length === 0 && <span className="text-micro text-ink-faint">—</span>}
+          {counts.length === 0 && <span className="text-micro text-ink-faint">n/a</span>}
           {counts.map(([severity, count]) => (
             <SeverityCount key={severity} severity={severity} count={count} />
           ))}
         </div>
       </td>
-      <td className="text-micro text-ink-soft">{verdict?.status ?? '—'}</td>
+      <td className="text-micro text-ink-soft">{verdictName(verdict?.status) ?? 'n/a'}</td>
       <td className="font-mono text-micro text-ink-soft" title={utcTitle(job.started_at)}>
         {localDateTime(job.started_at)}
       </td>
@@ -621,7 +621,7 @@ function JobDetail({
                         {series.series?.length ?? 0}
                       </td>
                       <td className="font-mono text-micro tabular-nums text-ink-soft">
-                        {levels.length > 0 ? `${Math.min(...levels).toFixed(1)} s` : '—'}
+                        {levels.length > 0 ? `${Math.min(...levels).toFixed(1)} s` : 'n/a'}
                       </td>
                     </tr>
                   )

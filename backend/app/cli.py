@@ -271,7 +271,7 @@ def _cmd_rules(args: argparse.Namespace) -> int:
     )
     print()
     print(
-        "**Rebuffer impact** — `direct`: the defect stops or starves playback on its own; "
+        "**Rebuffer impact**: `direct`: the defect stops or starves playback on its own; "
         "`indirect`: it consumes headroom a player needs; `none`: it is a conformance or "
         "information finding."
     )
@@ -289,14 +289,14 @@ def _cmd_rules(args: argparse.Namespace) -> int:
         print("| ID | Severity | Owner | Title | Impact | Thresholds | Reference |")
         print("|---|---|---|---|---|---|---|")
         for rule in groups[layer]:
-            names = ", ".join(f"`{n}`" for n in rule.thresholds) or "—"
+            names = ", ".join(f"`{n}`" for n in rule.thresholds) or "n/a"
             print(
                 f"| `{rule.id}` | {rule.severity.value} | {rule.owner.label} | {rule.title} | "
-                f"{rule.rebuffer_impact.value} | {names} | {rule.reference or '—'} |"
+                f"{rule.rebuffer_impact.value} | {names} | {rule.reference or 'n/a'} |"
             )
         print()
         for rule in groups[layer]:
-            print(f"#### `{rule.id}` — {rule.title}")
+            print(f"#### `{rule.id}`: {rule.title}")
             print()
             print(f"**Root cause.** {rule.root_cause}")
             print()
@@ -418,6 +418,15 @@ def _cmd_move_reports(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_create_database(args: argparse.Namespace) -> int:
+    """Create DB_NAME when absent and confirm the migrations can build it; install.sh runs it."""
+    from app.db import session as db_session
+
+    check = asyncio.run(db_session.prepare_database())
+    print(check.message, file=sys.stdout if check.ok else sys.stderr)
+    return 0 if check.ok else 1
+
+
 def _cmd_retention(args: argparse.Namespace) -> int:
     """Run one retention pass now and print what it removed."""
     from app.jobs import retention
@@ -444,7 +453,7 @@ def _cmd_probe(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rba",
-        description="StreamLens for Samsung TV Plus — headless analysis and rule catalogue.",
+        description="StreamLens for Samsung TV Plus: headless analysis and rule catalogue.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -493,6 +502,12 @@ def build_parser() -> argparse.ArgumentParser:
         "move-reports", help="Move report bytes from the database into object storage"
     )
     move.set_defaults(func=_cmd_move_reports)
+
+    database = sub.add_parser(
+        "create-database",
+        help="Create DB_NAME when absent (and nothing else) and check the migrations can build it",
+    )
+    database.set_defaults(func=_cmd_create_database)
 
     keep = sub.add_parser("retention", help="Run one retention pass now")
     keep.set_defaults(func=_cmd_retention)

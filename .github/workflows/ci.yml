@@ -29,6 +29,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # PDF export renders through headless Chromium, as deploy/install.sh installs it.
+      - name: Install Chromium for PDF export
+        working-directory: backend
+        run: python -m playwright install --with-deps chromium
+
       - name: Lint
         working-directory: backend
         run: |

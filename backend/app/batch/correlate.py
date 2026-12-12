@@ -145,7 +145,7 @@ class Match:
         )
         return (
             f"Spike at {self.spike.label()}, peak {self.spike.peak_pct:.3f} % over "
-            f"{self.spike.minutes} minute(s): {len(self.events)} aging event(s) in window — "
+            f"{self.spike.minutes} minute(s): {len(self.events)} aging event(s) in window: "
             f"{listed}."
         )
 

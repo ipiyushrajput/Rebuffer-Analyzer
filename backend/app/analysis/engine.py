@@ -25,6 +25,7 @@ from app.analysis import attribution, av_pairing, correlate, vpb
 from app.analysis import evidence as evidence_store
 from app.analysis import recorder as recorder_module
 from app.analysis import replay as replay_module
+from app.analysis.ad_breaks import AdBreakTracker
 from app.analysis.collectors.playlist_poller import (
     MIN_POLL_INTERVAL_S,
     LadderPoller,
@@ -40,7 +41,6 @@ from app.analysis.collectors.segment_sampler import (
 )
 from app.analysis.layout import LadderLayout
 from app.analysis.layout import detect as detect_layout
-from app.analysis.rules import ads as ads_rules
 from app.analysis.rules import catalogue as R
 from app.analysis.rules import master as master_rules
 from app.analysis.rules import media_playlist as media_rules
@@ -210,11 +210,18 @@ class LayerContext:
     # Consecutive rounds each cross-variant rule has fired in; a rule is recorded only once
     # it has held for `cross_variant_confirm_rounds` rounds in a row.
     xvar_streak: dict[str, int] = field(default_factory=dict)
+    # The latest round's MSN / DSN agreement across the ladder (`sequence.ladder_sync`), for
+    # the Realtime out-of-sync badge, and how many rounds in a row each has been out of sync:
+    # the badge confirms exactly when SEQ-008 / SEQ-009 would be recorded.
+    ladder_sync: dict[str, Any] | None = None
+    sync_streak: dict[str, int] = field(default_factory=dict)
     # Per rendition, the recent poll pairs as (from, to, media added), for MED-015.
     publication: dict[str, list[tuple[dt.datetime, dt.datetime, float]]] = field(
         default_factory=dict
     )
     samplers: dict[str, SegmentSampler] = field(default_factory=dict)
+    # Per rendition, every ad break followed from CUE-OUT to CUE-IN across polls.
+    ad_breaks: dict[str, AdBreakTracker] = field(default_factory=dict)
     state_machines: dict[str, media_rules.PlaylistStateMachine] = field(default_factory=dict)
     histories: dict[str, segment_rules.RungHistory] = field(default_factory=dict)
     buffers: dict[str, vpb.VirtualPlayerBuffer] = field(default_factory=dict)
@@ -1009,11 +1016,10 @@ class AnalysisSession:
                 thresholds=self.thresholds,
             )
         )
-        await self._record(
-            ads_rules.check_cue_windows(
-                playlist, variant=variant, layer=layer, thresholds=self.thresholds
-            )
+        tracker = context.ad_breaks.setdefault(
+            variant, AdBreakTracker(variant=variant, layer=layer)
         )
+        await self._record(tracker.observe(playlist, thresholds=self.thresholds, at=snapshot.at))
 
         previous = target.previous
         if previous is not None and previous.playlist is not None:
@@ -1307,8 +1313,17 @@ class AnalysisSession:
                 )
             )
 
-        if self.options.enabled("scte35_inband") and sample.analysis.scte35:
-            windows = scte35.extract_cue_windows(snapshot.playlist) if snapshot.playlist else []
+        ad_tracker = context.ad_breaks.get(variant)
+        if self.options.enabled("scte35_inband") and ad_tracker is not None:
+            # Every sampled segment is reported, splice or none, so a segment the sampler
+            # skipped is never read as one carrying no splice.
+            analysis = sample.analysis
+            readable = (
+                sample.available
+                and analysis.container == "ts"
+                and bool(analysis.pmt_present)
+                and analysis.parse_error is None
+            )
             inband = [
                 scte35.SpliceInfo(
                     command_type=item.get("command_type", -1),
@@ -1317,14 +1332,14 @@ class AnalysisSession:
                     break_duration_s=item.get("break_duration_s"),
                     segmentation_type_id=item.get("segmentation_type_id"),
                 )
-                for item in sample.analysis.scte35
+                for item in analysis.scte35
             ]
             await self._record(
-                ads_rules.check_cue_agreement(
-                    inband=inband,
-                    playlist_windows=windows,
-                    variant=variant,
-                    layer=layer,
+                ad_tracker.observe_sample(
+                    msn=sample.msn,
+                    splices=inband,
+                    readable=readable,
+                    thresholds=self.thresholds,
                     at=sample.completed_at,
                 )
             )
@@ -1493,8 +1508,11 @@ class AnalysisSession:
         ]
         if len(snapshots) < 2:
             context.xvar_streak.clear()
+            context.sync_streak.clear()
+            context.ladder_sync = None
             return
         at = max(s.at for s in snapshots)
+        self._note_ladder_sync(context, snapshots, round_no=round_no, at=at)
         candidates = sequence_rules.check_cross_variant(
             snapshots, layer=context.layer, thresholds=self.thresholds, at=at
         )
@@ -1527,6 +1545,39 @@ class AnalysisSession:
             degraded=any(f.severity.rank >= 3 for f in confirmed),
             cause_rule_ids=[f.rule.id for f in confirmed],
         )
+
+    def _note_ladder_sync(
+        self,
+        context: LayerContext,
+        snapshots: list[sequence_rules.VariantSnapshot],
+        *,
+        round_no: int,
+        at: dt.datetime,
+    ) -> None:
+        """Keep this round's MSN / DSN agreement for the page, confirmed as the rules confirm."""
+        sync = sequence_rules.ladder_sync(snapshots, self.thresholds)
+        needed = max(1, self.thresholds.cross_variant_confirm_rounds)
+        counters: dict[str, Any] = {}
+        for name, counter in sync.items():
+            streak = context.sync_streak.get(name, 0) + 1 if counter.out_of_sync else 0
+            context.sync_streak[name] = streak
+            counters[name] = {
+                **counter.as_dict(),
+                "rounds": streak,
+                "confirmed": counter.out_of_sync and streak >= needed,
+            }
+        # The first MSN each playlist states (EXT-X-MEDIA-SEQUENCE), beside the live edge the
+        # comparison uses, so the page can show the number on the line it marks.
+        counters["msn"]["first_by_variant"] = {
+            s.variant: s.playlist.media_sequence for s in snapshots
+        }
+        context.ladder_sync = {
+            "layer": context.layer.value,
+            "round": round_no,
+            "at": at.isoformat(),
+            "confirm_rounds": needed,
+            **counters,
+        }
 
     def _incident_windows(self) -> list[tuple[str | None, dt.datetime, dt.datetime | None]]:
         return [(i.variant, i.started_at, i.ended_at) for i in self.incidents.incidents]
@@ -1683,6 +1734,17 @@ class AnalysisSession:
                         at=at,
                     )
                 )
+
+        elif kind in ("delivery", "delivery_fallback"):
+            # Where the preview loaded from, and each host switched to the proxy: in the event
+            # feed and the run's event log, so it is plain which hosts crossed StreamLens.
+            await self._emit(
+                "event",
+                {
+                    "kind": "preview_delivery",
+                    "data": {"event": kind, "details": str(payload.get("details") or "")},
+                },
+            )
 
         await self._emit("player_event", {"data": payload})
 
